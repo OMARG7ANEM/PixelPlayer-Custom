@@ -262,7 +262,13 @@
     <string name="videos_sort_title">Name</string>
     <string name="videos_sort_duration">Duration</string>
     <string name="video_fullscreen_enter_cd">Enter fullscreen video</string>
-    <string name="video_fullscreen_exit_cd">Exit fullscreen video</string>
+    <string name="video_fullscreen_exit_cd">Switch to compact player view</string>
+    <string name="video_back_to_library_cd">Back to video library</string>
+    <string name="video_info_title">Video playback</string>
+    <string name="video_info_format">Video format</string>
+    <string name="video_info_codec">Video codec</string>
+    <string name="video_info_resolution">Resolution</string>
+    <string name="video_info_fps">Frame rate</string>
     <string name="video_aspect_toggle_cd">Toggle video fit or fill</string>
     <string name="video_aspect_fit">Fit</string>
     <string name="video_aspect_fill">Fill</string>

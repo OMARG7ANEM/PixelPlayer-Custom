@@ -315,21 +315,29 @@ fun FullPlayerContent(
     var showStandbyVisualizer by rememberSaveable { mutableStateOf(false) }
     var showFullscreenVideo by rememberSaveable { mutableStateOf(false) }
     var lastAutoFullscreenVideoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledFullscreenNonce by rememberSaveable { mutableLongStateOf(0L) }
     val hasActiveVideo by VideoPlaybackBridge.hasVideo.collectAsStateWithLifecycle()
     val videoAspectRatio by VideoPlaybackBridge.videoAspectRatio.collectAsStateWithLifecycle()
     val videoResolutionLabel by VideoPlaybackBridge.videoResolutionLabel.collectAsStateWithLifecycle()
+    val videoCodecLabel by VideoPlaybackBridge.videoCodecLabel.collectAsStateWithLifecycle()
+    val videoFrameRate by VideoPlaybackBridge.videoFrameRate.collectAsStateWithLifecycle()
+    val openFullscreenNonce by VideoPlaybackBridge.openFullscreenNonce.collectAsStateWithLifecycle()
     val isCurrentVideo = hasActiveVideo ||
         song.mimeType?.startsWith("video/", ignoreCase = true) == true ||
         song.id.startsWith("video:")
     val skipBackSeconds by playerViewModel.skipBackSeconds.collectAsStateWithLifecycle()
     val skipForwardSeconds by playerViewModel.skipForwardSeconds.collectAsStateWithLifecycle()
 
-    // Videos default straight into Fullscreen Mode when first opened while the player is expanded.
-    // Exiting fullscreen keeps the user on the embedded player card until they switch videos or tap Fullscreen.
-    LaunchedEffect(song.id, isCurrentVideo, currentSheetState) {
+    // Videos open straight into Fullscreen Mode on tap (even when re-tapping the same video)
+    // and when first switching to a new video while expanded.
+    LaunchedEffect(song.id, isCurrentVideo, currentSheetState, openFullscreenNonce) {
         if (!isCurrentVideo) {
             lastAutoFullscreenVideoId = null
             showFullscreenVideo = false
+        } else if (openFullscreenNonce > handledFullscreenNonce) {
+            handledFullscreenNonce = openFullscreenNonce
+            lastAutoFullscreenVideoId = song.id
+            showFullscreenVideo = true
         } else if (currentSheetState == PlayerSheetState.EXPANDED && lastAutoFullscreenVideoId != song.id) {
             lastAutoFullscreenVideoId = song.id
             showFullscreenVideo = true
@@ -348,16 +356,35 @@ fun FullPlayerContent(
     val immersiveLyricsTimeout = fullPlayerSlice.immersiveLyricsTimeout
     val isImmersiveTemporarilyDisabled = fullPlayerSlice.isImmersiveTemporarilyDisabled
     val isExternalOutputActive = false
-    val audioQualityInfo = remember(song, playbackAudioMetadata) {
+    val audioQualityInfo = remember(
+        song,
+        playbackAudioMetadata,
+        isCurrentVideo,
+        videoResolutionLabel,
+        videoCodecLabel,
+        videoFrameRate
+    ) {
         // Decoder-reported values win once they belong to this song; the library scan fills gaps.
         val decoded = playbackAudioMetadata.takeIf { it.mediaId == song.id }
+        val filePath = song.path.takeIf { !song.contentUriString.startsWith("http") }
+        val resolvedVideoRes = videoResolutionLabel ?: song.album.takeIf {
+            isCurrentVideo && (it == "4K" || it.endsWith("p", ignoreCase = true))
+        }
         AudioQualityInfo(
             mimeType = decoded?.mimeType ?: song.mimeType,
             bitrate = decoded?.bitrate ?: song.bitrate,
             sampleRate = decoded?.sampleRate ?: song.sampleRate,
             bitDepth = decoded?.bitDepth,
             channelCount = decoded?.channelCount,
-            filePath = song.path.takeIf { !song.contentUriString.startsWith("http") }
+            filePath = filePath,
+            videoContainerLabel = if (isCurrentVideo) {
+                AudioQualityInfo.videoContainerLabelFor(song.mimeType, filePath)
+            } else {
+                null
+            },
+            videoCodecLabel = if (isCurrentVideo) videoCodecLabel else null,
+            videoResolutionLabel = if (isCurrentVideo) resolvedVideoRes else null,
+            videoFrameRate = if (isCurrentVideo) videoFrameRate else null,
         )
     }
     val isAudioQualityFromDecoder =
@@ -1287,7 +1314,11 @@ fun FullPlayerContent(
                 showFullscreenVideo = false
                 onCollapse()
             },
-            onDismiss = { showFullscreenVideo = false },
+            onSwitchToCompactView = { showFullscreenVideo = false },
+            onBackToLibrary = {
+                showFullscreenVideo = false
+                onCollapse()
+            },
         )
     }
 
@@ -2554,6 +2585,7 @@ private fun EfficientTimeLabels(
     reserveChipTouchArea: Boolean,
     horizontalTrackInset: Dp
 ) {
+    var showRemainingTime by rememberSaveable { mutableStateOf(false) }
     val coarsePositionMs by remember(isVisible, positionState) {
         derivedStateOf {
             if (!isVisible) 0L
@@ -2563,16 +2595,29 @@ private fun EfficientTimeLabels(
     val posStr = remember(isVisible, coarsePositionMs) {
         if (isVisible) formatDuration(coarsePositionMs) else "--:--"
     }
-    val durStr = remember(isVisible, duration) {
-        if (isVisible) formatDuration(duration.coerceAtLeast(0L)) else "--:--"
+    val durStr = remember(isVisible, duration, coarsePositionMs, showRemainingTime) {
+        when {
+            !isVisible -> "--:--"
+            showRemainingTime && duration > 0L ->
+                "-${formatDuration((duration - coarsePositionMs).coerceAtLeast(0L))}"
+            else -> formatDuration(duration.coerceAtLeast(0L))
+        }
     }
 
     Layout(
         content = {
-            // Match the always-LTR seek bar: elapsed under its start, duration under its end.
+            // Match the always-LTR seek bar: elapsed under its start, duration / -remaining under its end.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 TimeLabel(posStr, textColor)
-                TimeLabel(durStr, textColor)
+                TimeLabel(
+                    text = durStr,
+                    color = textColor,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showRemainingTime = !showRemainingTime }
+                    )
+                )
             }
             Box {
                 AudioQualityChip(
@@ -2617,13 +2662,18 @@ private val TimeLabelGap = 8.dp
 private val AudioQualityChipMinWidth = 64.dp
 
 @Composable
-private fun TimeLabel(text: String, color: Color) {
+private fun TimeLabel(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
         fontWeight = FontWeight.SemiBold,
         color = color,
-        maxLines = 1
+        maxLines = 1,
+        modifier = modifier
     )
 }
 

@@ -18,8 +18,15 @@ data class AudioQualityInfo(
     val sampleRate: Int?,
     val bitDepth: Int?,
     val channelCount: Int?,
-    val filePath: String?
+    val filePath: String?,
+    val videoContainerLabel: String? = null,
+    val videoCodecLabel: String? = null,
+    val videoResolutionLabel: String? = null,
+    val videoFrameRate: Int? = null,
 ) {
+    /** True when this info describes a video file rather than an audio-only track. */
+    val isVideo: Boolean = videoContainerLabel != null || videoCodecLabel != null || videoResolutionLabel != null
+
     /** Short codec name ("FLAC", "AAC", "MP3"), or null when the MIME type is unknown. */
     val codecLabel: String? = codecLabelFor(mimeType)
 
@@ -32,15 +39,19 @@ data class AudioQualityInfo(
     }
 
     /** Whether everything the chip shows for this kind of file is known. */
-    val isComplete: Boolean = (sampleRate ?: 0) > 0 && when (tier) {
-        AudioQualityTier.UNKNOWN -> false
-        AudioQualityTier.LOSSY -> (bitrate ?: 0) > 0
-        AudioQualityTier.LOSSLESS, AudioQualityTier.HI_RES_LOSSLESS -> (bitDepth ?: 0) > 0
+    val isComplete: Boolean = if (isVideo) {
+        videoResolutionLabel != null && (videoContainerLabel != null || videoCodecLabel != null)
+    } else {
+        (sampleRate ?: 0) > 0 && when (tier) {
+            AudioQualityTier.UNKNOWN -> false
+            AudioQualityTier.LOSSY -> (bitrate ?: 0) > 0
+            AudioQualityTier.LOSSLESS, AudioQualityTier.HI_RES_LOSSLESS -> (bitDepth ?: 0) > 0
+        }
     }
 
     /**
-     * Compact chip text: "FLAC 24/96" for lossless streams with a known bit depth, otherwise the
-     * codec, bitrate and sample rate that are known ("MP3 · 320 kbps · 44.1 kHz").
+     * Compact chip text: "MP4 · 1080p · 60 fps" for video streams, "FLAC 24/96" for lossless
+     * audio streams with a known bit depth, otherwise "MP3 · 320 kbps · 44.1 kHz".
      * Null when nothing is known.
      */
     fun chipLabel(): String? =
@@ -50,6 +61,20 @@ data class AudioQualityInfo(
     val chipParts: ChipParts by lazy(LazyThreadSafetyMode.NONE) { buildChipParts() }
 
     private fun buildChipParts(): ChipParts {
+        if (isVideo) {
+            val container = videoContainerLabel ?: videoCodecLabel ?: "VIDEO"
+            val resolution = videoResolutionLabel.orEmpty()
+            val extra = when {
+                (videoFrameRate ?: 0) > 0 -> "${videoFrameRate} fps"
+                videoCodecLabel != null && videoCodecLabel != container -> videoCodecLabel
+                else -> ""
+            }
+            return ChipParts(
+                codec = container,
+                detail = if (resolution.isEmpty()) "" else CHIP_SEPARATOR + resolution,
+                rate = if (extra.isEmpty()) "" else CHIP_SEPARATOR + extra
+            )
+        }
         val rate = sampleRate?.takeIf { it > 0 }
         val depth = bitDepth?.takeIf { it > 0 }
         if (codecLabel != null && codecLabel in LOSSLESS_CODECS && depth != null && rate != null) {
@@ -74,6 +99,24 @@ data class AudioQualityInfo(
         private const val CHIP_SEPARATOR = " \u00B7 "
 
         private val LOSSLESS_CODECS = setOf("FLAC", "ALAC", "WAV", "AIFF", "PCM", "APE", "WV", "DSD")
+
+        internal fun videoContainerLabelFor(mimeType: String?, filePath: String?): String {
+            val normalized = mimeType?.trim()?.lowercase(Locale.ROOT)?.substringBefore(';')
+            when {
+                normalized == "video/mp4" -> return "MP4"
+                normalized == "video/x-matroska" || normalized == "video/mkv" -> return "MKV"
+                normalized == "video/webm" -> return "WEBM"
+                normalized == "video/quicktime" -> return "MOV"
+                normalized == "video/x-msvideo" || normalized == "video/avi" -> return "AVI"
+                normalized == "video/3gpp" -> return "3GP"
+                normalized == "video/mp2t" -> return "TS"
+            }
+            val ext = filePath?.substringAfterLast('.', "")?.trim()?.uppercase(Locale.ROOT)
+            if (!ext.isNullOrBlank() && ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) {
+                return ext
+            }
+            return "VIDEO"
+        }
 
         internal fun codecLabelFor(mimeType: String?): String? {
             val normalized = mimeType?.trim()?.lowercase(Locale.ROOT)?.substringBefore(';')

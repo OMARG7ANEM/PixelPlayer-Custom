@@ -80,6 +80,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.player.R
 import com.pixel.player.data.model.Song
+import com.pixel.player.data.service.player.VideoPlaybackBridge
 import com.pixel.player.presentation.components.MiniPlayerHeight
 import com.pixel.player.presentation.components.screenContentPadding
 import com.pixel.player.presentation.viewmodel.PlayerViewModel
@@ -590,6 +591,8 @@ internal fun LibraryVideosTab(
                             contextSongs = allVideoSongs,
                             queueName = videosQueueName
                         )
+                        playerViewModel.expandPlayerSheet()
+                        VideoPlaybackBridge.requestOpenFullscreen()
                     }
                     when (viewMode) {
                         VideoViewMode.LIST -> {

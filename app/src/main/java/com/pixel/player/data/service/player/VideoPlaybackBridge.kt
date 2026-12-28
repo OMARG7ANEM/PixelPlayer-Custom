@@ -32,6 +32,20 @@ object VideoPlaybackBridge {
     private val _videoResolutionLabel = MutableStateFlow<String?>(null)
     val videoResolutionLabel: StateFlow<String?> = _videoResolutionLabel.asStateFlow()
 
+    private val _videoCodecLabel = MutableStateFlow<String?>(null)
+    val videoCodecLabel: StateFlow<String?> = _videoCodecLabel.asStateFlow()
+
+    private val _videoFrameRate = MutableStateFlow<Int?>(null)
+    val videoFrameRate: StateFlow<Int?> = _videoFrameRate.asStateFlow()
+
+    private val _openFullscreenNonce = MutableStateFlow(0L)
+    val openFullscreenNonce: StateFlow<Long> = _openFullscreenNonce.asStateFlow()
+
+    /** Signals the Full Player to open Fullscreen Video Mode immediately (even for the same video). */
+    fun requestOpenFullscreen() {
+        _openFullscreenNonce.value = _openFullscreenNonce.value + 1L
+    }
+
     private var activePlayer: Player? = null
     private val surfaceStack = ArrayList<WeakReference<TextureView>>()
 
@@ -52,6 +66,8 @@ object VideoPlaybackBridge {
             activePlayer = null
             _hasVideo.value = false
             _videoResolutionLabel.value = null
+            _videoCodecLabel.value = null
+            _videoFrameRate.value = null
         }
     }
 
@@ -61,6 +77,8 @@ object VideoPlaybackBridge {
             if (player == null) {
                 _hasVideo.value = false
                 _videoResolutionLabel.value = null
+                _videoCodecLabel.value = null
+                _videoFrameRate.value = null
                 return@runOnMain
             }
             syncVideoMetadataFrom(player)
@@ -68,13 +86,7 @@ object VideoPlaybackBridge {
     }
 
     fun onTracksChanged(tracks: Tracks) {
-        val hasVideoTrack = tracks.groups.any { group ->
-            group.type == C.TRACK_TYPE_VIDEO && group.length > 0 && group.isSupported
-        }
-        _hasVideo.value = hasVideoTrack
-        if (!hasVideoTrack) {
-            _videoResolutionLabel.value = null
-        }
+        updateVideoTrackInfo(tracks)
     }
 
     fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -126,16 +138,49 @@ object VideoPlaybackBridge {
     }
 
     private fun syncVideoMetadataFrom(player: Player) {
-        val tracks = player.currentTracks
-        val hasVideoTrack = tracks.groups.any { group ->
-            group.type == C.TRACK_TYPE_VIDEO && group.length > 0 && group.isSupported
-        }
+        updateVideoTrackInfo(player.currentTracks)
         val size = player.videoSize
         if (size.width > 0 && size.height > 0) {
             onVideoSizeChanged(size)
-        } else {
-            _hasVideo.value = hasVideoTrack
-            if (!hasVideoTrack) _videoResolutionLabel.value = null
+        }
+    }
+
+    private fun updateVideoTrackInfo(tracks: Tracks) {
+        val videoGroup = tracks.groups.firstOrNull { group ->
+            group.type == C.TRACK_TYPE_VIDEO && group.length > 0 && group.isSupported
+        }
+        if (videoGroup == null) {
+            _hasVideo.value = false
+            _videoResolutionLabel.value = null
+            _videoCodecLabel.value = null
+            _videoFrameRate.value = null
+            return
+        }
+        _hasVideo.value = true
+        val format = (0 until videoGroup.length)
+            .firstOrNull { videoGroup.isTrackSelected(it) }
+            ?.let { videoGroup.getTrackFormat(it) }
+            ?: videoGroup.getTrackFormat(0)
+        _videoCodecLabel.value = formatVideoCodecLabel(format.sampleMimeType)
+        _videoFrameRate.value = format.frameRate
+            .takeIf { it.isFinite() && it >= 1f }
+            ?.let { kotlin.math.round(it).toInt() }
+        if (format.width > 0 && format.height > 0 && _videoResolutionLabel.value == null) {
+            _videoResolutionLabel.value = formatResolutionLabel(format.width, format.height)
+        }
+    }
+
+    private fun formatVideoCodecLabel(mimeType: String?): String? {
+        val normalized = mimeType?.trim()?.lowercase() ?: return null
+        return when {
+            normalized.contains("avc") || normalized.contains("h264") -> "H.264"
+            normalized.contains("hevc") || normalized.contains("h265") -> "HEVC"
+            normalized.contains("vp9") -> "VP9"
+            normalized.contains("vp8") -> "VP8"
+            normalized.contains("av01") || normalized.contains("av1") -> "AV1"
+            normalized.contains("mpeg4") -> "MPEG-4"
+            normalized.contains("dolby-vision") -> "Dolby Vision"
+            else -> null
         }
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -81,11 +82,15 @@ internal fun AudioInfoBottomSheet(
 @Composable
 private fun QualityHeader(info: AudioQualityInfo) {
     val colors = MaterialTheme.colorScheme
-    val (titleRes, icon) = when (info.tier) {
-        AudioQualityTier.HI_RES_LOSSLESS -> R.string.audio_quality_hi_res_lossless to Icons.Rounded.HighQuality
-        AudioQualityTier.LOSSLESS -> R.string.audio_quality_lossless to Icons.Rounded.GraphicEq
-        AudioQualityTier.LOSSY -> R.string.audio_quality_lossy to Icons.Rounded.MusicNote
-        AudioQualityTier.UNKNOWN -> R.string.audio_quality_unknown to Icons.Rounded.MusicNote
+    val (titleRes, icon) = if (info.isVideo) {
+        R.string.video_info_title to Icons.Rounded.Videocam
+    } else {
+        when (info.tier) {
+            AudioQualityTier.HI_RES_LOSSLESS -> R.string.audio_quality_hi_res_lossless to Icons.Rounded.HighQuality
+            AudioQualityTier.LOSSLESS -> R.string.audio_quality_lossless to Icons.Rounded.GraphicEq
+            AudioQualityTier.LOSSY -> R.string.audio_quality_lossy to Icons.Rounded.MusicNote
+            AudioQualityTier.UNKNOWN -> R.string.audio_quality_unknown to Icons.Rounded.MusicNote
+        }
     }
     val tileShape = MaterialShapes.Cookie9Sided.toShape()
     Row(
@@ -127,6 +132,14 @@ private fun QualityHeader(info: AudioQualityInfo) {
 private fun AudioInfoRows(info: AudioQualityInfo) {
     val unknown = stringResource(R.string.audio_info_unknown_value)
     val rows = buildList {
+        if (info.isVideo) {
+            info.videoContainerLabel?.let { add(stringResource(R.string.video_info_format) to it) }
+            info.videoCodecLabel?.let { add(stringResource(R.string.video_info_codec) to it) }
+            info.videoResolutionLabel?.let { add(stringResource(R.string.video_info_resolution) to it) }
+            info.videoFrameRate?.takeIf { it > 0 }?.let {
+                add(stringResource(R.string.video_info_fps) to "$it fps")
+            }
+        }
         add(stringResource(R.string.audio_info_codec) to (info.codecLabel ?: unknown))
         add(
             stringResource(R.string.audio_info_bitrate) to

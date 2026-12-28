@@ -58,6 +58,7 @@ import com.pixel.player.data.model.SongSource
 import com.pixel.player.data.model.SortOption
 import com.pixel.player.data.model.StorageFilter
 import com.pixel.player.data.model.actionsIn
+import com.pixel.player.data.service.player.VideoPlaybackBridge
 import com.pixel.player.data.model.mediaStoreAudioId
 import com.pixel.player.data.model.toLibraryTabIdOrNull
 import com.pixel.player.data.model.withEditableTags
@@ -3710,7 +3711,13 @@ class PlayerViewModel @Inject constructor(
                 return@loadThenPlay
             }
             hideDismissUndoBar()
-            collapsePlayerSheet()
+            val isExternalVideo = opened.song.mimeType?.startsWith("video/", ignoreCase = true) == true
+            if (isExternalVideo) {
+                expandPlayerSheet()
+                VideoPlaybackBridge.requestOpenFullscreen()
+            } else {
+                collapsePlayerSheet()
+            }
             playThenLoadQueue(opened.song, context.getString(R.string.external_queue_label)) {
                 externalMediaStateHolder.deleteOldCopies(playing = opened.song)
                 listOf(opened.song) + externalMediaStateHolder.loadFollowingSongs(opened)

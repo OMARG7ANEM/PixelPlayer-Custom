@@ -8,8 +8,13 @@ import android.media.AudioManager
 import android.os.Build
 import android.view.TextureView
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +47,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Brightness6
@@ -76,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -270,10 +278,12 @@ internal fun FullscreenVideoDialog(
     onCurrentSongSpeedOnlyChange: (Boolean) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
-    onDismiss: () -> Unit,
+    onSwitchToCompactView: () -> Unit,
+    onBackToLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val animationSpeed = LocalAnimationSpeed.current
     var forceLandscape by rememberSaveable { mutableStateOf(false) }
 
     // Cleanly restore original activity orientation on exit.
@@ -289,19 +299,58 @@ internal fun FullscreenVideoDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onBackToLibrary,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
+            dismissOnBackPress = false,
             dismissOnClickOutside = false,
         )
     ) {
         val view = LocalView.current
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        val scope = rememberCoroutineScope()
+        var isPresented by remember { mutableStateOf(false) }
+        var isDismissing by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            isPresented = true
+        }
+
+        val enterExitAlpha by animateFloatAsState(
+            targetValue = if (isPresented) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = animationSpeed.scaledDuration(200),
+                easing = FastOutSlowInEasing
+            ),
+            label = "fullscreenVideoAlpha"
+        )
+        val enterExitScale by animateFloatAsState(
+            targetValue = if (isPresented) 1f else 0.93f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "fullscreenVideoScale"
+        )
+
+        fun animateExit(action: () -> Unit) {
+            if (isDismissing) return
+            isDismissing = true
+            isPresented = false
+            scope.launch {
+                delay(animationSpeed.scaledDuration(175).toLong().coerceAtLeast(60L))
+                action()
+            }
+        }
+
+        BackHandler(enabled = !isDismissing) {
+            animateExit(onBackToLibrary)
+        }
 
         DisposableEffect(dialogWindow, view) {
             dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            dialogWindow?.setDimAmount(0f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dialogWindow != null) {
                 val attrs = dialogWindow.attributes
                 attrs.layoutInDisplayCutoutMode =
@@ -318,29 +367,40 @@ internal fun FullscreenVideoDialog(
             }
         }
 
-        FullscreenVideoContent(
-            song = song,
-            aspectRatio = aspectRatio,
-            resolutionLabel = resolutionLabel,
-            isPlayingProvider = isPlayingProvider,
-            currentPositionProvider = currentPositionProvider,
-            totalDuration = totalDuration,
-            playbackSpeed = playbackSpeed,
-            currentSongSpeedOnly = currentSongSpeedOnly,
-            skipBackSeconds = skipBackSeconds,
-            skipForwardSeconds = skipForwardSeconds,
-            dialogWindow = dialogWindow,
-            onPlayPause = onPlayPause,
-            onPrevious = onPrevious,
-            onNext = onNext,
-            onSeekTo = onSeekTo,
-            onSpeedChange = onSpeedChange,
-            onCurrentSongSpeedOnlyChange = onCurrentSongSpeedOnlyChange,
-            onOpenAudioOutput = onOpenAudioOutput,
-            onEnterBackgroundAudio = onEnterBackgroundAudio,
-            onToggleOrientation = { forceLandscape = !forceLandscape },
-            onDismiss = onDismiss,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = enterExitAlpha
+                    scaleX = enterExitScale
+                    scaleY = enterExitScale
+                }
+        ) {
+            FullscreenVideoContent(
+                song = song,
+                aspectRatio = aspectRatio,
+                resolutionLabel = resolutionLabel,
+                isPlayingProvider = isPlayingProvider,
+                currentPositionProvider = currentPositionProvider,
+                totalDuration = totalDuration,
+                playbackSpeed = playbackSpeed,
+                currentSongSpeedOnly = currentSongSpeedOnly,
+                skipBackSeconds = skipBackSeconds,
+                skipForwardSeconds = skipForwardSeconds,
+                dialogWindow = dialogWindow,
+                onPlayPause = onPlayPause,
+                onPrevious = onPrevious,
+                onNext = onNext,
+                onSeekTo = onSeekTo,
+                onSpeedChange = onSpeedChange,
+                onCurrentSongSpeedOnlyChange = onCurrentSongSpeedOnlyChange,
+                onOpenAudioOutput = onOpenAudioOutput,
+                onEnterBackgroundAudio = { animateExit(onEnterBackgroundAudio) },
+                onToggleOrientation = { forceLandscape = !forceLandscape },
+                onSwitchToCompactView = { animateExit(onSwitchToCompactView) },
+                onBackToLibrary = { animateExit(onBackToLibrary) },
+            )
+        }
     }
 }
 
@@ -366,7 +426,8 @@ private fun FullscreenVideoContent(
     onOpenAudioOutput: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
     onToggleOrientation: () -> Unit,
-    onDismiss: () -> Unit,
+    onSwitchToCompactView: () -> Unit,
+    onBackToLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
     val colorScheme = LocalMaterialTheme.current
@@ -804,13 +865,28 @@ private fun FullscreenVideoContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            VideoTopCircleButton(
-                                size = topBtnSize,
-                                iconSize = topIconSize,
-                                icon = Icons.Rounded.FullscreenExit,
-                                contentDescription = stringResource(R.string.video_fullscreen_exit_cd),
-                                onClick = onDismiss
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(topSpacing)
+                            ) {
+                                // Back arrow: returns smoothly straight to the Videos Library
+                                VideoTopCircleButton(
+                                    size = topBtnSize,
+                                    iconSize = topIconSize,
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.video_back_to_library_cd),
+                                    onClick = onBackToLibrary
+                                )
+
+                                // Switch Full View <-> Compact Player Card with smooth animation
+                                VideoTopCircleButton(
+                                    size = topBtnSize,
+                                    iconSize = topIconSize,
+                                    icon = Icons.Rounded.FullscreenExit,
+                                    contentDescription = stringResource(R.string.video_fullscreen_exit_cd),
+                                    onClick = onSwitchToCompactView
+                                )
+                            }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -979,11 +1055,16 @@ private fun FullscreenVideoContent(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = RoundedSans,
-                                color = Color.White.copy(alpha = 0.80f),
-                                modifier = Modifier.clickable {
-                                    showRemainingTime = !showRemainingTime
-                                    interactionNonce++
-                                }
+                                color = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        showRemainingTime = !showRemainingTime
+                                        interactionNonce++
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
 

@@ -1306,6 +1306,7 @@ private fun StandbyProgressAndControls(
 ) {
     val colorScheme = LocalMaterialTheme.current
     val animationSpeed = LocalAnimationSpeed.current
+    var showRemainingTime by rememberSaveable { mutableStateOf(false) }
     val playSize = if (compact) 48.dp else 68.dp
     val playIconSize = if (compact) 24.dp else 32.dp
     val skipSize = if (compact) 38.dp else 54.dp
@@ -1341,9 +1342,18 @@ private fun StandbyProgressAndControls(
                 color = secondaryText
             )
             Text(
-                text = formatDuration(totalDuration),
+                text = if (showRemainingTime && totalDuration > 0L) {
+                    "-${formatDuration((totalDuration - displayedPositionMs).coerceAtLeast(0L))}"
+                } else {
+                    formatDuration(totalDuration)
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = secondaryText
+                color = secondaryText,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { showRemainingTime = !showRemainingTime }
+                )
             )
         }
 
