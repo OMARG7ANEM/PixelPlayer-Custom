@@ -3,6 +3,7 @@ package com.pixel.player.presentation.components.player
 import android.os.Build
 import android.text.format.DateFormat
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,24 +40,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -103,6 +111,7 @@ import com.pixel.player.data.equalizer.AudioVisualizerBus
 import com.pixel.player.data.model.Song
 import com.pixel.player.presentation.components.LocalMaterialTheme
 import com.pixel.player.presentation.components.SmartImage
+import com.pixel.player.presentation.components.rememberModalSheetState
 import com.pixel.player.presentation.components.scoped.rememberSmoothProgress
 import com.pixel.player.presentation.utils.LocalPowerSaveMode
 import com.pixel.player.ui.theme.LocalAnimationSpeed
@@ -118,21 +127,45 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 private enum class StandbySurfaceMode { VISUALIZER, STANDBY }
+
 private enum class VisualizerStyle(val labelRes: Int) {
     BARS(R.string.visualizer_style_bars),
+    MIRROR(R.string.visualizer_style_mirror),
     WAVE(R.string.visualizer_style_wave),
     ORB(R.string.visualizer_style_orb),
 }
 
+private enum class StandbyClockStyle(val labelRes: Int) {
+    MODERN(R.string.standby_clock_modern),
+    MINIMAL(R.string.standby_clock_minimal),
+    STACKED(R.string.standby_clock_stacked),
+}
+
+private enum class CanvasBackgroundPreset(val labelRes: Int) {
+    AMOLED(R.string.visualizer_bg_amoled),
+    MIDNIGHT(R.string.visualizer_bg_midnight),
+    CHARCOAL(R.string.visualizer_bg_charcoal),
+    ALBUM_DARK(R.string.visualizer_bg_album),
+}
+
+private enum class AccentPalettePreset(val labelRes: Int) {
+    ALBUM(R.string.visualizer_accent_album),
+    CYAN(R.string.visualizer_accent_cyan),
+    AMBER(R.string.visualizer_accent_amber),
+    ROSE(R.string.visualizer_accent_rose),
+    MONO(R.string.visualizer_accent_mono),
+}
+
 /**
- * Full-screen real-time Music Visualizer & Always-On Desk/Nightstand Standby Player.
+ * Full-screen customizable Music Visualizer & Always-On Desk/Nightstand Standby Player.
  *
  * - Visualizer mode reads live 24-band PCM FFT data from [AudioVisualizerBus] with zero
  *   `RECORD_AUDIO` permission and zero OS microphone dot.
  * - Standby mode releases the PCM tap (keeping hardware audio offload active for battery life),
  *   updates its clock only once per minute, and applies subtle 60s OLED burn-in pixel shift.
- * - Cutout-aware responsive layouts center cleanly on phones (portrait & landscape) and tablets,
- *   and an Adjust Mode lets the user freely drag and pinch-resize the entire stage.
+ * - Cutout-aware portrait & landscape layouts stay centered with zero top-bar crowding, offer a
+ *   clean Customize sheet (styles, backgrounds, accent palettes, clock styles, visibility,
+ *   reactivity), and remember independent free drag & pinch-resize transforms per orientation.
  */
 @Composable
 internal fun StandbyVisualizerDialog(
@@ -199,14 +232,36 @@ private fun StandbyVisualizerContent(
 
     var mode by rememberSaveable { mutableStateOf(StandbySurfaceMode.VISUALIZER) }
     var style by rememberSaveable { mutableStateOf(VisualizerStyle.BARS) }
-    var pureBlackCanvas by rememberSaveable { mutableStateOf(false) }
-    var showChrome by remember { mutableStateOf(true) }
+    var clockStyle by rememberSaveable { mutableStateOf(StandbyClockStyle.MODERN) }
+    var visualizerBg by rememberSaveable { mutableStateOf(CanvasBackgroundPreset.MIDNIGHT) }
+    var standbyBg by rememberSaveable { mutableStateOf(CanvasBackgroundPreset.AMOLED) }
+    var accentPreset by rememberSaveable { mutableStateOf(AccentPalettePreset.ALBUM) }
+    var sensitivity by rememberSaveable { mutableFloatStateOf(1.0f) }
+    var showAlbumArt by rememberSaveable { mutableStateOf(true) }
+    var showDate by rememberSaveable { mutableStateOf(true) }
+    var showPlaybackBar by rememberSaveable { mutableStateOf(true) }
 
-    // Free position & size adjustment state (GPU-transformed at 144 Hz, zero relayout overhead).
+    var showChrome by remember { mutableStateOf(true) }
+    var showCustomizeSheet by remember { mutableStateOf(false) }
     var isAdjustMode by remember { mutableStateOf(false) }
-    var stageOffsetX by rememberSaveable { mutableFloatStateOf(0f) }
-    var stageOffsetY by rememberSaveable { mutableFloatStateOf(0f) }
-    var stageScale by rememberSaveable { mutableFloatStateOf(1f) }
+
+    // Independent free move & resize transforms for Vertical (portrait) vs Horizontal (landscape)
+    // so adjusting one orientation never disturbs the centering of the other.
+    var portraitOffsetX by rememberSaveable { mutableFloatStateOf(0f) }
+    var portraitOffsetY by rememberSaveable { mutableFloatStateOf(0f) }
+    var portraitScale by rememberSaveable { mutableFloatStateOf(1f) }
+
+    var landscapeOffsetX by rememberSaveable { mutableFloatStateOf(0f) }
+    var landscapeOffsetY by rememberSaveable { mutableFloatStateOf(0f) }
+    var landscapeScale by rememberSaveable { mutableFloatStateOf(1f) }
+
+    BackHandler(enabled = isAdjustMode || showCustomizeSheet) {
+        if (showCustomizeSheet) {
+            showCustomizeSheet = false
+        } else if (isAdjustMode) {
+            isAdjustMode = false
+        }
+    }
 
     // Only keep PCM tap & disable audio offload while Visualizer mode is actually selected.
     DisposableEffect(mode) {
@@ -222,7 +277,7 @@ private fun StandbyVisualizerContent(
         isPlayingProvider = isPlayingProvider,
         currentPositionProvider = currentPositionProvider,
         totalDuration = totalDuration,
-        isVisible = true,
+        isVisible = showPlaybackBar,
         halfRate = mode == StandbySurfaceMode.STANDBY || isPowerSaveMode,
     )
 
@@ -258,33 +313,30 @@ private fun StandbyVisualizerContent(
         else -> 0.dp
     }
 
-    // 100% opaque solid/calm dark canvas so the player behind never bleeds through.
-    val usePureBlack = pureBlackCanvas || mode == StandbySurfaceMode.STANDBY
-    val solidCanvasColor = if (usePureBlack) {
-        Color.Black
-    } else {
-        lerp(Color(0xFF0A0C10), colorScheme.primaryContainer.copy(alpha = 1f), 0.16f)
+    // 100% opaque solid dark canvas so the player behind never bleeds through.
+    val activeBgPreset = if (mode == StandbySurfaceMode.STANDBY) standbyBg else visualizerBg
+    val solidCanvasColor = when (activeBgPreset) {
+        CanvasBackgroundPreset.AMOLED -> Color.Black
+        CanvasBackgroundPreset.MIDNIGHT ->
+            lerp(Color(0xFF0A0C10), colorScheme.primaryContainer.copy(alpha = 1f), 0.16f)
+        CanvasBackgroundPreset.CHARCOAL -> Color(0xFF121418)
+        CanvasBackgroundPreset.ALBUM_DARK ->
+            lerp(Color(0xFF0B0D12), colorScheme.primaryContainer.copy(alpha = 1f), 0.42f)
     }
-    val primaryAccent = if (usePureBlack && mode == StandbySurfaceMode.STANDBY) {
-        colorScheme.primary.copy(alpha = 0.82f)
-    } else {
-        colorScheme.primary
+
+    val (basePrimary, baseSecondary, accentOnPrimary) = when (accentPreset) {
+        AccentPalettePreset.ALBUM -> Triple(colorScheme.primary, colorScheme.tertiary, colorScheme.onPrimary)
+        AccentPalettePreset.CYAN -> Triple(Color(0xFF4DD0E1), Color(0xFF80CBC4), Color(0xFF042228))
+        AccentPalettePreset.AMBER -> Triple(Color(0xFFFFB74D), Color(0xFFFFE082), Color(0xFF281800))
+        AccentPalettePreset.ROSE -> Triple(Color(0xFFF48FB1), Color(0xFFCE93D8), Color(0xFF2A0817))
+        AccentPalettePreset.MONO -> Triple(Color(0xFFE6E9EF), Color(0xFF9AA3B2), Color(0xFF101318))
     }
-    val secondaryAccent = if (usePureBlack && mode == StandbySurfaceMode.STANDBY) {
-        colorScheme.tertiary.copy(alpha = 0.65f)
-    } else {
-        colorScheme.tertiary
-    }
-    val primaryText = if (usePureBlack && mode == StandbySurfaceMode.STANDBY) {
-        Color.White.copy(alpha = 0.86f)
-    } else {
-        Color.White.copy(alpha = 0.94f)
-    }
-    val secondaryText = if (usePureBlack && mode == StandbySurfaceMode.STANDBY) {
-        Color.White.copy(alpha = 0.56f)
-    } else {
-        Color.White.copy(alpha = 0.68f)
-    }
+
+    val isNightDimStandby = mode == StandbySurfaceMode.STANDBY && activeBgPreset == CanvasBackgroundPreset.AMOLED
+    val primaryAccent = if (isNightDimStandby) basePrimary.copy(alpha = 0.86f) else basePrimary
+    val secondaryAccent = if (isNightDimStandby) baseSecondary.copy(alpha = 0.68f) else baseSecondary
+    val primaryText = if (isNightDimStandby) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.95f)
+    val secondaryText = if (isNightDimStandby) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.68f)
 
     val layoutDirection = LocalLayoutDirection.current
     val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
@@ -299,7 +351,7 @@ private fun StandbyVisualizerContent(
         statusPadding.calculateEndPadding(layoutDirection),
         navPadding.calculateStartPadding(layoutDirection),
         navPadding.calculateEndPadding(layoutDirection),
-    ) + 20.dp
+    ) + 18.dp
     val safeTop = maxOf(cutoutPadding.calculateTopPadding(), statusPadding.calculateTopPadding()) + 10.dp
     val safeBottom = maxOf(cutoutPadding.calculateBottomPadding(), navPadding.calculateBottomPadding()) + 14.dp
 
@@ -311,7 +363,7 @@ private fun StandbyVisualizerContent(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) {
-                if (!isAdjustMode) {
+                if (!isAdjustMode && !showCustomizeSheet) {
                     showChrome = !showChrome
                 }
             }
@@ -327,23 +379,37 @@ private fun StandbyVisualizerContent(
                 )
         ) {
             val stageMaxWidth = maxWidth
-            val isLandscape = stageMaxWidth > maxHeight && stageMaxWidth >= 520.dp
-            val isCompactHeight = maxHeight < 460.dp
+            val stageMaxHeight = maxHeight
+            val isLandscape = stageMaxWidth > stageMaxHeight && stageMaxWidth >= 520.dp
+            val isCompactHeight = stageMaxHeight < 460.dp
+            val isCompactPortrait = !isLandscape && stageMaxHeight < 680.dp
+            val isNarrowWidth = stageMaxWidth < 400.dp
+
             val density = LocalDensity.current
             val maxOffsetXPx = with(density) { (stageMaxWidth * 0.42f).toPx() }
-            val maxOffsetYPx = with(density) { (maxHeight * 0.38f).toPx() }
+            val maxOffsetYPx = with(density) { (stageMaxHeight * 0.38f).toPx() }
 
-            // Movable & resizable stage container
+            val activeOffsetX = if (isLandscape) landscapeOffsetX else portraitOffsetX
+            val activeOffsetY = if (isLandscape) landscapeOffsetY else portraitOffsetY
+            val activeScale = if (isLandscape) landscapeScale else portraitScale
+
+            // Movable & resizable stage container (independent per portrait/landscape orientation)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         if (isAdjustMode) {
-                            Modifier.pointerInput(maxOffsetXPx, maxOffsetYPx) {
+                            Modifier.pointerInput(isLandscape, maxOffsetXPx, maxOffsetYPx) {
                                 detectTransformGestures { _, pan, zoom, _ ->
-                                    stageScale = (stageScale * zoom).coerceIn(0.60f, 1.45f)
-                                    stageOffsetX = (stageOffsetX + pan.x).coerceIn(-maxOffsetXPx, maxOffsetXPx)
-                                    stageOffsetY = (stageOffsetY + pan.y).coerceIn(-maxOffsetYPx, maxOffsetYPx)
+                                    if (isLandscape) {
+                                        landscapeScale = (landscapeScale * zoom).coerceIn(0.60f, 1.45f)
+                                        landscapeOffsetX = (landscapeOffsetX + pan.x).coerceIn(-maxOffsetXPx, maxOffsetXPx)
+                                        landscapeOffsetY = (landscapeOffsetY + pan.y).coerceIn(-maxOffsetYPx, maxOffsetYPx)
+                                    } else {
+                                        portraitScale = (portraitScale * zoom).coerceIn(0.60f, 1.45f)
+                                        portraitOffsetX = (portraitOffsetX + pan.x).coerceIn(-maxOffsetXPx, maxOffsetXPx)
+                                        portraitOffsetY = (portraitOffsetY + pan.y).coerceIn(-maxOffsetYPx, maxOffsetYPx)
+                                    }
                                 }
                             }
                         } else {
@@ -351,16 +417,16 @@ private fun StandbyVisualizerContent(
                         }
                     )
                     .graphicsLayer {
-                        translationX = stageOffsetX
-                        translationY = stageOffsetY
-                        scaleX = stageScale
-                        scaleY = stageScale
+                        translationX = activeOffsetX
+                        translationY = activeOffsetY
+                        scaleX = activeScale
+                        scaleY = activeScale
                     }
                     .then(
                         if (isAdjustMode) {
                             Modifier.border(
                                 width = 1.5.dp,
-                                color = primaryAccent.copy(alpha = 0.52f),
+                                color = primaryAccent.copy(alpha = 0.55f),
                                 shape = RoundedCornerShape(24.dp)
                             )
                         } else {
@@ -383,15 +449,20 @@ private fun StandbyVisualizerContent(
                             VisualizerStage(
                                 song = song,
                                 style = style,
+                                sensitivity = sensitivity,
+                                showAlbumArt = showAlbumArt,
+                                showPlaybackBar = showPlaybackBar,
                                 isPlaying = isPlaying,
                                 isLandscape = isLandscape,
                                 isCompactHeight = isCompactHeight,
+                                isCompactPortrait = isCompactPortrait,
                                 isPowerSaveMode = isPowerSaveMode,
                                 progressFraction = progressFractionState.value,
                                 displayedPositionMs = displayedPosState.value,
                                 totalDuration = totalDuration,
                                 primaryAccent = primaryAccent,
                                 secondaryAccent = secondaryAccent,
+                                onPrimaryAccent = accentOnPrimary,
                                 primaryText = primaryText,
                                 secondaryText = secondaryText,
                                 showControls = showChrome && !isAdjustMode,
@@ -405,14 +476,19 @@ private fun StandbyVisualizerContent(
                             StandbyClockStage(
                                 song = song,
                                 clockEpochMs = clockEpochMs,
+                                clockStyle = clockStyle,
+                                showAlbumArt = showAlbumArt,
+                                showDate = showDate,
+                                showPlaybackBar = showPlaybackBar,
                                 isPlaying = isPlaying,
                                 isLandscape = isLandscape,
                                 isCompactHeight = isCompactHeight,
-                                nightDim = usePureBlack,
+                                isCompactPortrait = isCompactPortrait,
                                 progressFraction = progressFractionState.value,
                                 displayedPositionMs = displayedPosState.value,
                                 totalDuration = totalDuration,
                                 primaryAccent = primaryAccent,
+                                onPrimaryAccent = accentOnPrimary,
                                 primaryText = primaryText,
                                 secondaryText = secondaryText,
                                 showControls = showChrome && !isAdjustMode,
@@ -426,13 +502,16 @@ private fun StandbyVisualizerContent(
                 }
             }
 
-            // Floating Top Bar (Mode Switcher + Style / Night Dim / Move-Resize / Close)
+            // Clean, Uncrowded Floating Top Bar (fits effortlessly on narrow portrait phones & wide tablets)
             AnimatedVisibility(
                 visible = showChrome || isAdjustMode,
                 enter = fadeIn(tween(animationSpeed.scaledDuration(180))),
                 exit = fadeOut(tween(animationSpeed.scaledDuration(180))),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
+                val compactTopBar = isCompactHeight || isNarrowWidth
+                val topBtnSize = if (compactTopBar) 36.dp else 40.dp
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -445,16 +524,16 @@ private fun StandbyVisualizerContent(
                     ) {
                         Row(
                             modifier = Modifier.padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ModePillItem(
                                 selected = mode == StandbySurfaceMode.VISUALIZER,
                                 icon = Icons.Rounded.GraphicEq,
                                 label = stringResource(R.string.visualizer_mode_title),
-                                compact = isCompactHeight,
+                                compact = compactTopBar,
                                 selectedContainer = primaryAccent,
-                                selectedContent = colorScheme.onPrimary,
+                                selectedContent = accentOnPrimary,
                                 unselectedContent = primaryText,
                                 onClick = { mode = StandbySurfaceMode.VISUALIZER }
                             )
@@ -462,55 +541,36 @@ private fun StandbyVisualizerContent(
                                 selected = mode == StandbySurfaceMode.STANDBY,
                                 icon = Icons.Rounded.Bedtime,
                                 label = stringResource(R.string.standby_mode_title),
-                                compact = isCompactHeight,
+                                compact = compactTopBar,
                                 selectedContainer = primaryAccent,
-                                selectedContent = colorScheme.onPrimary,
+                                selectedContent = accentOnPrimary,
                                 unselectedContent = primaryText,
                                 onClick = { mode = StandbySurfaceMode.STANDBY }
                             )
                         }
                     }
 
-                    val topBtnSize = if (isCompactHeight) 36.dp else 40.dp
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (mode == StandbySurfaceMode.VISUALIZER) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                onClick = {
-                                    val all = VisualizerStyle.entries
-                                    style = all[(all.indexOf(style) + 1) % all.size]
-                                }
-                            ) {
-                                Text(
-                                    text = stringResource(style.labelRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = RoundedSans,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = primaryText,
-                                    modifier = Modifier.padding(
-                                        horizontal = if (isCompactHeight) 11.dp else 14.dp,
-                                        vertical = if (isCompactHeight) 8.dp else 10.dp
-                                    )
-                                )
-                            }
-                            IconButton(
-                                onClick = { pureBlackCanvas = !pureBlackCanvas },
-                                modifier = Modifier.size(topBtnSize),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.12f),
-                                    contentColor = primaryText
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (pureBlackCanvas) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
-                                    contentDescription = stringResource(R.string.standby_night_dim_cd),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        // Customize sheet trigger (styles, background, accent, clock, visibility, sensitivity)
+                        IconButton(
+                            onClick = {
+                                isAdjustMode = false
+                                showCustomizeSheet = true
+                            },
+                            modifier = Modifier.size(topBtnSize),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (showCustomizeSheet) primaryAccent else Color.White.copy(alpha = 0.12f),
+                                contentColor = if (showCustomizeSheet) accentOnPrimary else primaryText
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.visualizer_customize_cd),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
 
                         // Free Move & Resize Layout toggle
@@ -522,7 +582,7 @@ private fun StandbyVisualizerContent(
                             modifier = Modifier.size(topBtnSize),
                             colors = IconButtonDefaults.iconButtonColors(
                                 containerColor = if (isAdjustMode) primaryAccent else Color.White.copy(alpha = 0.12f),
-                                contentColor = if (isAdjustMode) colorScheme.onPrimary else primaryText
+                                contentColor = if (isAdjustMode) accentOnPrimary else primaryText
                             )
                         ) {
                             Icon(
@@ -550,7 +610,7 @@ private fun StandbyVisualizerContent(
                 }
             }
 
-            // Floating Adjust Mode Control Bar (Scale -, %, +, Reset, Done)
+            // Floating Adjust Mode Control Bar (responsive for narrow portrait phones & wide screens)
             AnimatedVisibility(
                 visible = isAdjustMode,
                 enter = fadeIn(tween(160)),
@@ -565,25 +625,34 @@ private fun StandbyVisualizerContent(
                     tonalElevation = 4.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(
+                            horizontal = if (isNarrowWidth) 8.dp else 12.dp,
+                            vertical = 6.dp
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowWidth) 6.dp else 8.dp)
                     ) {
-                        if (stageMaxWidth >= 460.dp) {
+                        if (stageMaxWidth >= 480.dp) {
                             Text(
                                 text = stringResource(R.string.visualizer_adjust_hint),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = RoundedSans,
                                 color = secondaryText,
-                                modifier = Modifier.padding(start = 6.dp)
+                                modifier = Modifier.padding(start = 4.dp)
                             )
                         }
 
                         Surface(
-                            onClick = { stageScale = (stageScale - 0.08f).coerceIn(0.60f, 1.45f) },
+                            onClick = {
+                                if (isLandscape) {
+                                    landscapeScale = (landscapeScale - 0.08f).coerceIn(0.60f, 1.45f)
+                                } else {
+                                    portraitScale = (portraitScale - 0.08f).coerceIn(0.60f, 1.45f)
+                                }
+                            },
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -596,7 +665,7 @@ private fun StandbyVisualizerContent(
                         }
 
                         Text(
-                            text = "${(stageScale * 100f).roundToInt()}%",
+                            text = "${(activeScale * 100f).roundToInt()}%",
                             style = MaterialTheme.typography.labelMedium,
                             fontFamily = RoundedSans,
                             fontWeight = FontWeight.Bold,
@@ -604,10 +673,16 @@ private fun StandbyVisualizerContent(
                         )
 
                         Surface(
-                            onClick = { stageScale = (stageScale + 0.08f).coerceIn(0.60f, 1.45f) },
+                            onClick = {
+                                if (isLandscape) {
+                                    landscapeScale = (landscapeScale + 0.08f).coerceIn(0.60f, 1.45f)
+                                } else {
+                                    portraitScale = (portraitScale + 0.08f).coerceIn(0.60f, 1.45f)
+                                }
+                            },
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -621,31 +696,42 @@ private fun StandbyVisualizerContent(
 
                         Surface(
                             onClick = {
-                                stageOffsetX = 0f
-                                stageOffsetY = 0f
-                                stageScale = 1f
+                                if (isLandscape) {
+                                    landscapeOffsetX = 0f
+                                    landscapeOffsetY = 0f
+                                    landscapeScale = 1f
+                                } else {
+                                    portraitOffsetX = 0f
+                                    portraitOffsetY = 0f
+                                    portraitScale = 1f
+                                }
                             },
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.12f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(
+                                    horizontal = if (isNarrowWidth) 8.dp else 10.dp,
+                                    vertical = 6.dp
+                                ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.RestartAlt,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.visualizer_adjust_reset),
                                     tint = primaryText,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Text(
-                                    text = stringResource(R.string.visualizer_adjust_reset),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = RoundedSans,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = primaryText
-                                )
+                                if (!isNarrowWidth) {
+                                    Text(
+                                        text = stringResource(R.string.visualizer_adjust_reset),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = RoundedSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryText
+                                    )
+                                }
                             }
                         }
 
@@ -659,7 +745,7 @@ private fun StandbyVisualizerContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = RoundedSans,
                                 fontWeight = FontWeight.Bold,
-                                color = colorScheme.onPrimary,
+                                color = accentOnPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -667,6 +753,260 @@ private fun StandbyVisualizerContent(
                 }
             }
         }
+    }
+
+    if (showCustomizeSheet) {
+        PlayerSheetTheme {
+            StandbyCustomizeBottomSheet(
+                mode = mode,
+                style = style,
+                clockStyle = clockStyle,
+                backgroundPreset = activeBgPreset,
+                accentPreset = accentPreset,
+                sensitivity = sensitivity,
+                showAlbumArt = showAlbumArt,
+                showDate = showDate,
+                showPlaybackBar = showPlaybackBar,
+                onStyleChange = { style = it },
+                onClockStyleChange = { clockStyle = it },
+                onBackgroundChange = { next ->
+                    if (mode == StandbySurfaceMode.STANDBY) standbyBg = next else visualizerBg = next
+                },
+                onAccentChange = { accentPreset = it },
+                onSensitivityChange = { sensitivity = it },
+                onShowAlbumArtChange = { showAlbumArt = it },
+                onShowDateChange = { showDate = it },
+                onShowPlaybackBarChange = { showPlaybackBar = it },
+                onDismiss = { showCustomizeSheet = false },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StandbyCustomizeBottomSheet(
+    mode: StandbySurfaceMode,
+    style: VisualizerStyle,
+    clockStyle: StandbyClockStyle,
+    backgroundPreset: CanvasBackgroundPreset,
+    accentPreset: AccentPalettePreset,
+    sensitivity: Float,
+    showAlbumArt: Boolean,
+    showDate: Boolean,
+    showPlaybackBar: Boolean,
+    onStyleChange: (VisualizerStyle) -> Unit,
+    onClockStyleChange: (StandbyClockStyle) -> Unit,
+    onBackgroundChange: (CanvasBackgroundPreset) -> Unit,
+    onAccentChange: (AccentPalettePreset) -> Unit,
+    onSensitivityChange: (Float) -> Unit,
+    onShowAlbumArtChange: (Boolean) -> Unit,
+    onShowDateChange: (Boolean) -> Unit,
+    onShowPlaybackBarChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.visualizer_customize_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontFamily = RoundedSans,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // Style picker (Visualizer style OR Standby clock style)
+            if (mode == StandbySurfaceMode.VISUALIZER) {
+                CustomizeChipSection(
+                    title = stringResource(R.string.visualizer_customize_style),
+                    options = VisualizerStyle.entries,
+                    selected = style,
+                    labelFor = { stringResource(it.labelRes) },
+                    onSelect = onStyleChange
+                )
+            } else {
+                CustomizeChipSection(
+                    title = stringResource(R.string.visualizer_customize_clock_style),
+                    options = StandbyClockStyle.entries,
+                    selected = clockStyle,
+                    labelFor = { stringResource(it.labelRes) },
+                    onSelect = onClockStyleChange
+                )
+            }
+
+            // Solid / calm background presets
+            CustomizeChipSection(
+                title = stringResource(R.string.visualizer_customize_background),
+                options = CanvasBackgroundPreset.entries,
+                selected = backgroundPreset,
+                labelFor = { stringResource(it.labelRes) },
+                onSelect = onBackgroundChange
+            )
+
+            // Accent color palette
+            CustomizeChipSection(
+                title = stringResource(R.string.visualizer_customize_accent),
+                options = AccentPalettePreset.entries,
+                selected = accentPreset,
+                labelFor = { stringResource(it.labelRes) },
+                onSelect = onAccentChange
+            )
+
+            // Visualizer reactivity slider
+            if (mode == StandbySurfaceMode.VISUALIZER) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.visualizer_customize_sensitivity),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = RoundedSans,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${(sensitivity * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = RoundedSans,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = sensitivity,
+                        onValueChange = onSensitivityChange,
+                        valueRange = 0.6f..1.8f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Element visibility switches
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    CustomizeToggleRow(
+                        label = stringResource(R.string.visualizer_customize_show_art),
+                        checked = showAlbumArt,
+                        onCheckedChange = onShowAlbumArtChange
+                    )
+                    if (mode == StandbySurfaceMode.STANDBY) {
+                        CustomizeToggleRow(
+                            label = stringResource(R.string.visualizer_customize_show_date),
+                            checked = showDate,
+                            onCheckedChange = onShowDateChange
+                        )
+                    }
+                    CustomizeToggleRow(
+                        label = stringResource(R.string.visualizer_customize_show_controls),
+                        checked = showPlaybackBar,
+                        onCheckedChange = onShowPlaybackBarChange
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> CustomizeChipSection(
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelFor: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = RoundedSans,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                Surface(
+                    onClick = { onSelect(option) },
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                ) {
+                    Text(
+                        text = labelFor(option),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = RoundedSans,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomizeToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = RoundedSans,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -688,24 +1028,25 @@ private fun ModePillItem(
     ) {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (compact) 10.dp else 12.dp,
+                horizontal = if (compact) 9.dp else 12.dp,
                 vertical = if (compact) 6.dp else 8.dp
             ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) selectedContent else unselectedContent,
-                modifier = Modifier.size(if (compact) 15.dp else 16.dp)
+                modifier = Modifier.size(if (compact) 14.dp else 16.dp)
             )
             Text(
                 text = label,
                 style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 fontFamily = RoundedSans,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) selectedContent else unselectedContent
+                color = if (selected) selectedContent else unselectedContent,
+                maxLines = 1
             )
         }
     }
@@ -715,15 +1056,20 @@ private fun ModePillItem(
 private fun VisualizerStage(
     song: Song,
     style: VisualizerStyle,
+    sensitivity: Float,
+    showAlbumArt: Boolean,
+    showPlaybackBar: Boolean,
     isPlaying: Boolean,
     isLandscape: Boolean,
     isCompactHeight: Boolean,
+    isCompactPortrait: Boolean,
     isPowerSaveMode: Boolean,
     progressFraction: Float,
     displayedPositionMs: Long,
     totalDuration: Long,
     primaryAccent: Color,
     secondaryAccent: Color,
+    onPrimaryAccent: Color,
     primaryText: Color,
     secondaryText: Color,
     showControls: Boolean,
@@ -737,7 +1083,7 @@ private fun VisualizerStage(
     var frameTick by remember { mutableIntStateOf(0) }
     var wavePhase by remember { mutableStateOf(0f) }
 
-    LaunchedEffect(isPlaying, isPowerSaveMode) {
+    LaunchedEffect(isPlaying, isPowerSaveMode, sensitivity) {
         if (!isPlaying) {
             // Smoothly settle bars to rest when paused, then suspend completely (0 vsync wakeups!).
             repeat(24) {
@@ -771,7 +1117,7 @@ private fun VisualizerStage(
                 val release = (dt * 8.5f).coerceIn(0.06f, 0.25f)
                 val peakDrop = dt * 0.42f
                 for (i in smoothedBands.indices) {
-                    val target = rawBands[i]
+                    val target = (rawBands[i] * sensitivity).coerceIn(0f, 1f)
                     val current = smoothedBands[i]
                     val next = if (target > current) {
                         current + (target - current) * attack
@@ -794,7 +1140,7 @@ private fun VisualizerStage(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (isCompactHeight) 44.dp else 60.dp),
+                .padding(top = if (isCompactHeight) 44.dp else 56.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 20.dp else 32.dp)
         ) {
@@ -806,25 +1152,27 @@ private fun VisualizerStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (style == VisualizerStyle.ORB) {
-                        OrbRingsCanvas(
-                            bands = smoothedBands,
-                            frameTick = frameTick,
-                            primary = primaryAccent,
-                            secondary = secondaryAccent,
-                            modifier = Modifier.size(orbSize)
+                if (showAlbumArt) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (style == VisualizerStyle.ORB) {
+                            OrbRingsCanvas(
+                                bands = smoothedBands,
+                                frameTick = frameTick,
+                                primary = primaryAccent,
+                                secondary = secondaryAccent,
+                                modifier = Modifier.size(orbSize)
+                            )
+                        }
+                        SmartImage(
+                            model = song.albumArtUriString,
+                            contentDescription = song.title,
+                            shape = RoundedCornerShape(artCorner),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(artSize)
                         )
                     }
-                    SmartImage(
-                        model = song.albumArtUriString,
-                        contentDescription = song.title,
-                        shape = RoundedCornerShape(artCorner),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(artSize)
-                    )
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 18.dp))
                 }
-                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 20.dp))
                 Text(
                     text = song.title,
                     style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
@@ -845,21 +1193,24 @@ private fun VisualizerStage(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 16.dp))
-                StandbyProgressAndControls(
-                    progressFraction = progressFraction,
-                    displayedPositionMs = displayedPositionMs,
-                    totalDuration = totalDuration,
-                    isPlaying = isPlaying,
-                    compact = isCompactHeight,
-                    primaryAccent = primaryAccent,
-                    secondaryText = secondaryText,
-                    showControls = showControls,
-                    onPlayPause = onPlayPause,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    modifier = Modifier.widthIn(max = 360.dp)
-                )
+                if (showPlaybackBar) {
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 16.dp))
+                    StandbyProgressAndControls(
+                        progressFraction = progressFraction,
+                        displayedPositionMs = displayedPositionMs,
+                        totalDuration = totalDuration,
+                        isPlaying = isPlaying,
+                        compact = isCompactHeight,
+                        primaryAccent = primaryAccent,
+                        onPrimaryAccent = onPrimaryAccent,
+                        secondaryText = secondaryText,
+                        showControls = showControls,
+                        onPlayPause = onPlayPause,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        modifier = Modifier.widthIn(max = 360.dp)
+                    )
+                }
             }
 
             // Right column: Large live spectrum canvas vertically centered
@@ -882,31 +1233,42 @@ private fun VisualizerStage(
             }
         }
     } else {
+        val artSize = if (isCompactPortrait) 156.dp else 200.dp
+        val orbSize = if (isCompactPortrait) 216.dp else 272.dp
+        val artCorner = if (style == VisualizerStyle.ORB) artSize / 2 else 28.dp
+        val spectrumHeight = when {
+            !showAlbumArt -> 240.dp
+            isCompactPortrait -> 128.dp
+            else -> 168.dp
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 60.dp),
+                .widthIn(max = 520.dp)
+                .padding(top = 56.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
-            Spacer(Modifier.height(6.dp))
-            Box(contentAlignment = Alignment.Center) {
-                if (style == VisualizerStyle.ORB) {
-                    OrbRingsCanvas(
-                        bands = smoothedBands,
-                        frameTick = frameTick,
-                        primary = primaryAccent,
-                        secondary = secondaryAccent,
-                        modifier = Modifier.size(270.dp)
+            if (showAlbumArt) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (style == VisualizerStyle.ORB) {
+                        OrbRingsCanvas(
+                            bands = smoothedBands,
+                            frameTick = frameTick,
+                            primary = primaryAccent,
+                            secondary = secondaryAccent,
+                            modifier = Modifier.size(orbSize)
+                        )
+                    }
+                    SmartImage(
+                        model = song.albumArtUriString,
+                        contentDescription = song.title,
+                        shape = RoundedCornerShape(artCorner),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(artSize)
                     )
                 }
-                SmartImage(
-                    model = song.albumArtUriString,
-                    contentDescription = song.title,
-                    shape = RoundedCornerShape(if (style == VisualizerStyle.ORB) 120.dp else 28.dp),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(196.dp)
-                )
             }
 
             Column(
@@ -915,11 +1277,11 @@ private fun VisualizerStage(
             ) {
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (isCompactPortrait) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                     fontFamily = RoundedSans,
                     fontWeight = FontWeight.Bold,
                     color = primaryText,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
@@ -945,23 +1307,26 @@ private fun VisualizerStage(
                 secondary = secondaryAccent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(164.dp)
+                    .height(spectrumHeight)
             )
 
-            StandbyProgressAndControls(
-                progressFraction = progressFraction,
-                displayedPositionMs = displayedPositionMs,
-                totalDuration = totalDuration,
-                isPlaying = isPlaying,
-                compact = false,
-                primaryAccent = primaryAccent,
-                secondaryText = secondaryText,
-                showControls = showControls,
-                onPlayPause = onPlayPause,
-                onPrevious = onPrevious,
-                onNext = onNext,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (showPlaybackBar) {
+                StandbyProgressAndControls(
+                    progressFraction = progressFraction,
+                    displayedPositionMs = displayedPositionMs,
+                    totalDuration = totalDuration,
+                    isPlaying = isPlaying,
+                    compact = isCompactPortrait,
+                    primaryAccent = primaryAccent,
+                    onPrimaryAccent = onPrimaryAccent,
+                    secondaryText = secondaryText,
+                    showControls = showControls,
+                    onPlayPause = onPlayPause,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -1009,6 +1374,32 @@ private fun SpectrumVisualCanvas(
                         color = primary.copy(alpha = 0.85f),
                         radius = barW * 0.32f,
                         center = Offset(x + barW / 2f, capY)
+                    )
+                }
+            }
+
+            VisualizerStyle.MIRROR -> {
+                // Center-out symmetrical dual-mirrored bars (bass centered, highs outward)
+                val count = bands.size
+                val gap = (w * 0.014f).coerceIn(4f, 10f)
+                val barW = ((w - gap * (count - 1)) / count).coerceAtLeast(4f)
+                val corner = CornerRadius(barW / 2f, barW / 2f)
+                val midY = h * 0.5f
+                val halfCount = count / 2
+                val barBrush = Brush.verticalGradient(
+                    listOf(secondary.copy(alpha = 0.78f), primary, secondary.copy(alpha = 0.78f))
+                )
+                for (i in 0 until count) {
+                    val distFromCenter = kotlin.math.abs(i - halfCount).coerceIn(0, bands.lastIndex)
+                    val bandIdx = (distFromCenter * 2).coerceIn(0, bands.lastIndex)
+                    val mag = bands[bandIdx].coerceIn(0.04f, 1f)
+                    val halfH = (h * 0.46f * mag).coerceAtLeast(barW / 2f)
+                    val x = i * (barW + gap)
+                    drawRoundRect(
+                        brush = barBrush,
+                        topLeft = Offset(x, midY - halfH),
+                        size = Size(barW, halfH * 2f),
+                        cornerRadius = corner
                     )
                 }
             }
@@ -1098,17 +1489,127 @@ private fun OrbRingsCanvas(
 }
 
 @Composable
+private fun StandbyClockBlock(
+    clockEpochMs: Long,
+    clockStyle: StandbyClockStyle,
+    showDate: Boolean,
+    isCompact: Boolean,
+    isLandscape: Boolean,
+    primaryText: Color,
+    accentColor: Color,
+    secondaryText: Color,
+) {
+    val context = LocalContext.current
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val date = remember(clockEpochMs) { Date(clockEpochMs) }
+    val hourText = remember(clockEpochMs, is24Hour) {
+        SimpleDateFormat(if (is24Hour) "HH" else "h", Locale.getDefault()).format(date)
+    }
+    val minuteText = remember(clockEpochMs) {
+        SimpleDateFormat("mm", Locale.getDefault()).format(date)
+    }
+    val timeText = remember(hourText, minuteText) { "$hourText:$minuteText" }
+    val dateText = remember(clockEpochMs) {
+        SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(date)
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when (clockStyle) {
+            StandbyClockStyle.MODERN -> {
+                val fontSize = when {
+                    isLandscape && isCompact -> 68.sp
+                    isLandscape -> 112.sp
+                    isCompact -> 72.sp
+                    else -> 88.sp
+                }
+                Text(
+                    text = timeText,
+                    fontSize = fontSize,
+                    lineHeight = (fontSize.value * 1.04f).sp,
+                    fontFamily = RoundedSans,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                    maxLines = 1,
+                )
+            }
+
+            StandbyClockStyle.MINIMAL -> {
+                val fontSize = when {
+                    isLandscape && isCompact -> 64.sp
+                    isLandscape -> 104.sp
+                    isCompact -> 68.sp
+                    else -> 84.sp
+                }
+                Text(
+                    text = timeText,
+                    fontSize = fontSize,
+                    lineHeight = (fontSize.value * 1.04f).sp,
+                    fontFamily = RoundedSans,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 3.sp,
+                    color = primaryText,
+                    maxLines = 1,
+                )
+            }
+
+            StandbyClockStyle.STACKED -> {
+                val fontSize = when {
+                    isLandscape && isCompact -> 54.sp
+                    isLandscape -> 94.sp
+                    isCompact -> 62.sp
+                    else -> 82.sp
+                }
+                Text(
+                    text = hourText,
+                    fontSize = fontSize,
+                    lineHeight = (fontSize.value * 0.94f).sp,
+                    fontFamily = RoundedSans,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                    maxLines = 1,
+                )
+                Text(
+                    text = minuteText,
+                    fontSize = fontSize,
+                    lineHeight = (fontSize.value * 0.94f).sp,
+                    fontFamily = RoundedSans,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (showDate) {
+            Spacer(Modifier.height(if (isCompact) 4.dp else 6.dp))
+            Text(
+                text = dateText,
+                style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                fontFamily = RoundedSans,
+                color = secondaryText,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun StandbyClockStage(
     song: Song,
     clockEpochMs: Long,
+    clockStyle: StandbyClockStyle,
+    showAlbumArt: Boolean,
+    showDate: Boolean,
+    showPlaybackBar: Boolean,
     isPlaying: Boolean,
     isLandscape: Boolean,
     isCompactHeight: Boolean,
-    nightDim: Boolean,
+    isCompactPortrait: Boolean,
     progressFraction: Float,
     displayedPositionMs: Long,
     totalDuration: Long,
     primaryAccent: Color,
+    onPrimaryAccent: Color,
     primaryText: Color,
     secondaryText: Color,
     showControls: Boolean,
@@ -1117,16 +1618,6 @@ private fun StandbyClockStage(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
-    val timeText = remember(clockEpochMs, is24Hour) {
-        SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm", Locale.getDefault())
-            .format(Date(clockEpochMs))
-    }
-    val dateText = remember(clockEpochMs) {
-        SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date(clockEpochMs))
-    }
-
     if (isLandscape) {
         Row(
             modifier = modifier
@@ -1140,22 +1631,15 @@ private fun StandbyClockStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = timeText,
-                    fontSize = if (isCompactHeight) 68.sp else 112.sp,
-                    lineHeight = if (isCompactHeight) 72.sp else 116.sp,
-                    fontFamily = RoundedSans,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
-                Text(
-                    text = dateText,
-                    style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
-                    fontFamily = RoundedSans,
-                    color = secondaryText,
-                    maxLines = 1,
+                StandbyClockBlock(
+                    clockEpochMs = clockEpochMs,
+                    clockStyle = clockStyle,
+                    showDate = showDate,
+                    isCompact = isCompactHeight,
+                    isLandscape = true,
+                    primaryText = primaryText,
+                    accentColor = primaryAccent,
+                    secondaryText = secondaryText
                 )
             }
 
@@ -1164,18 +1648,18 @@ private fun StandbyClockStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                val artSize = if (isCompactHeight) 96.dp else 180.dp
-                val artCorner = if (isCompactHeight) 20.dp else 28.dp
-                SmartImage(
-                    model = song.albumArtUriString,
-                    contentDescription = song.title,
-                    shape = RoundedCornerShape(artCorner),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(artSize)
-                        .let { if (nightDim) it.clip(RoundedCornerShape(artCorner)) else it }
-                )
-                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 18.dp))
+                if (showAlbumArt) {
+                    val artSize = if (isCompactHeight) 96.dp else 180.dp
+                    val artCorner = if (isCompactHeight) 20.dp else 28.dp
+                    SmartImage(
+                        model = song.albumArtUriString,
+                        contentDescription = song.title,
+                        shape = RoundedCornerShape(artCorner),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(artSize)
+                    )
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 18.dp))
+                }
                 Text(
                     text = song.title,
                     style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
@@ -1196,62 +1680,70 @@ private fun StandbyClockStage(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 18.dp))
-                StandbyProgressAndControls(
-                    progressFraction = progressFraction,
-                    displayedPositionMs = displayedPositionMs,
-                    totalDuration = totalDuration,
-                    isPlaying = isPlaying,
-                    compact = isCompactHeight,
-                    primaryAccent = primaryAccent,
-                    secondaryText = secondaryText,
-                    showControls = showControls,
-                    onPlayPause = onPlayPause,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    modifier = Modifier.widthIn(max = 360.dp)
-                )
+                if (showPlaybackBar) {
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 18.dp))
+                    StandbyProgressAndControls(
+                        progressFraction = progressFraction,
+                        displayedPositionMs = displayedPositionMs,
+                        totalDuration = totalDuration,
+                        isPlaying = isPlaying,
+                        compact = isCompactHeight,
+                        primaryAccent = primaryAccent,
+                        onPrimaryAccent = onPrimaryAccent,
+                        secondaryText = secondaryText,
+                        showControls = showControls,
+                        onPlayPause = onPlayPause,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        modifier = Modifier.widthIn(max = 360.dp)
+                    )
+                }
             }
         }
     } else {
+        val artSize = when {
+            isCompactPortrait && clockStyle == StandbyClockStyle.STACKED -> 118.dp
+            isCompactPortrait -> 142.dp
+            clockStyle == StandbyClockStyle.STACKED -> 150.dp
+            else -> 176.dp
+        }
+
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(top = 60.dp),
+                .widthIn(max = 520.dp)
+                .padding(top = 56.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = timeText,
-                    fontSize = 84.sp,
-                    lineHeight = 88.sp,
-                    fontFamily = RoundedSans,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText,
-                    maxLines = 1,
-                )
-                Text(
-                    text = dateText,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontFamily = RoundedSans,
-                    color = secondaryText,
-                    maxLines = 1,
-                )
-            }
+            StandbyClockBlock(
+                clockEpochMs = clockEpochMs,
+                clockStyle = clockStyle,
+                showDate = showDate,
+                isCompact = isCompactPortrait,
+                isLandscape = false,
+                primaryText = primaryText,
+                accentColor = primaryAccent,
+                secondaryText = secondaryText
+            )
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                SmartImage(
-                    model = song.albumArtUriString,
-                    contentDescription = song.title,
-                    shape = RoundedCornerShape(26.dp),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(172.dp)
-                )
-                Spacer(Modifier.height(16.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (showAlbumArt) {
+                    SmartImage(
+                        model = song.albumArtUriString,
+                        contentDescription = song.title,
+                        shape = RoundedCornerShape(26.dp),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(artSize)
+                    )
+                    Spacer(Modifier.height(if (isCompactPortrait) 10.dp else 16.dp))
+                }
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (isCompactPortrait) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontFamily = RoundedSans,
                     fontWeight = FontWeight.Bold,
                     color = primaryText,
@@ -1271,20 +1763,23 @@ private fun StandbyClockStage(
                 )
             }
 
-            StandbyProgressAndControls(
-                progressFraction = progressFraction,
-                displayedPositionMs = displayedPositionMs,
-                totalDuration = totalDuration,
-                isPlaying = isPlaying,
-                compact = false,
-                primaryAccent = primaryAccent,
-                secondaryText = secondaryText,
-                showControls = showControls,
-                onPlayPause = onPlayPause,
-                onPrevious = onPrevious,
-                onNext = onNext,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (showPlaybackBar) {
+                StandbyProgressAndControls(
+                    progressFraction = progressFraction,
+                    displayedPositionMs = displayedPositionMs,
+                    totalDuration = totalDuration,
+                    isPlaying = isPlaying,
+                    compact = isCompactPortrait,
+                    primaryAccent = primaryAccent,
+                    onPrimaryAccent = onPrimaryAccent,
+                    secondaryText = secondaryText,
+                    showControls = showControls,
+                    onPlayPause = onPlayPause,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -1297,6 +1792,7 @@ private fun StandbyProgressAndControls(
     isPlaying: Boolean,
     compact: Boolean,
     primaryAccent: Color,
+    onPrimaryAccent: Color,
     secondaryText: Color,
     showControls: Boolean,
     onPlayPause: () -> Unit,
@@ -1307,10 +1803,10 @@ private fun StandbyProgressAndControls(
     val colorScheme = LocalMaterialTheme.current
     val animationSpeed = LocalAnimationSpeed.current
     var showRemainingTime by rememberSaveable { mutableStateOf(false) }
-    val playSize = if (compact) 48.dp else 68.dp
-    val playIconSize = if (compact) 24.dp else 32.dp
-    val skipSize = if (compact) 38.dp else 54.dp
-    val skipIconSize = if (compact) 19.dp else 26.dp
+    val playSize = if (compact) 48.dp else 64.dp
+    val playIconSize = if (compact) 24.dp else 30.dp
+    val skipSize = if (compact) 38.dp else 50.dp
+    val skipIconSize = if (compact) 19.dp else 24.dp
     val playCorner by animateDpAsState(
         targetValue = if (isPlaying) (if (compact) 14.dp else 18.dp) else (playSize / 2),
         animationSpec = tween(animationSpeed.scaledDuration(200)),
@@ -1396,7 +1892,7 @@ private fun StandbyProgressAndControls(
                                 else R.drawable.rounded_play_arrow_filled_24
                             ),
                             contentDescription = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play),
-                            tint = colorScheme.onPrimary,
+                            tint = onPrimaryAccent,
                             modifier = Modifier.size(playIconSize)
                         )
                     }
