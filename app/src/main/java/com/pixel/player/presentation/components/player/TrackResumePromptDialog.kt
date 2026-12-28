@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.player.R
 import com.pixel.player.data.service.TrackResumePrompt
 import com.pixel.player.data.service.TrackResumePromptBus
+import com.pixel.player.data.service.player.VideoPlaybackBridge
 import com.pixel.player.presentation.viewmodel.PlayerViewModel
 import com.pixel.player.ui.theme.RoundedSans
 import com.pixel.player.utils.formatDuration
@@ -44,6 +45,10 @@ import com.pixel.player.utils.formatDuration
 @Composable
 fun TrackResumePromptHost(playerViewModel: PlayerViewModel) {
     val prompt by TrackResumePromptBus.prompt.collectAsStateWithLifecycle()
+    val isVideoFullscreen by VideoPlaybackBridge.isFullscreenOpen.collectAsStateWithLifecycle()
+    // When Fullscreen Video is open, FullscreenVideoContent renders the prompt directly inside
+    // its own top window layer so it is never trapped behind the video Dialog.
+    if (isVideoFullscreen) return
     val current = prompt ?: return
 
     TrackResumePromptDialog(
@@ -69,21 +74,36 @@ private fun TrackResumePromptDialog(
     onStartOver: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
+    ) {
+        TrackResumePromptCard(
+            prompt = prompt,
+            onResume = onResume,
+            onStartOver = onStartOver,
+        )
+    }
+}
+
+@Composable
+internal fun TrackResumePromptCard(
+    prompt: TrackResumePrompt,
+    onResume: () -> Unit,
+    onStartOver: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val formattedTime = remember(prompt.positionMs) { formatDuration(prompt.positionMs) }
     val safeTitle = remember(prompt.songTitle) {
         BidiFormatter.getInstance().unicodeWrap(prompt.songTitle)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        modifier = modifier.fillMaxWidth()
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -164,5 +184,4 @@ private fun TrackResumePromptDialog(
                 }
             }
         }
-    }
 }

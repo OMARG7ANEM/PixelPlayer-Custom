@@ -591,8 +591,9 @@ internal fun LibraryVideosTab(
                             contextSongs = allVideoSongs,
                             queueName = videosQueueName
                         )
-                        playerViewModel.expandPlayerSheet()
-                        VideoPlaybackBridge.requestOpenFullscreen()
+                        // Open Fullscreen Video directly without expanding the orange audio sheet.
+                        playerViewModel.collapsePlayerSheetImmediately()
+                        VideoPlaybackBridge.openFullscreen()
                     }
                     when (viewMode) {
                         VideoViewMode.LIST -> {

@@ -725,9 +725,16 @@ fun SettingsCategoryScreen(
                                     label = stringResource(R.string.setcat_animation_speed_label),
                                     description = stringResource(R.string.setcat_animation_speed_desc),
                                     options = mapOf(
+                                        AnimationSpeed.SLOW.storageKey to stringResource(R.string.setcat_animation_speed_slow),
                                         AnimationSpeed.RELAXED.storageKey to stringResource(R.string.setcat_animation_speed_relaxed),
                                         AnimationSpeed.BALANCED.storageKey to stringResource(R.string.setcat_animation_speed_balanced),
                                         AnimationSpeed.FAST.storageKey to stringResource(R.string.setcat_animation_speed_fast)
+                                    ),
+                                    optionDescriptions = mapOf(
+                                        AnimationSpeed.SLOW.storageKey to stringResource(R.string.setcat_animation_speed_slow_desc),
+                                        AnimationSpeed.RELAXED.storageKey to stringResource(R.string.setcat_animation_speed_relaxed_desc),
+                                        AnimationSpeed.BALANCED.storageKey to stringResource(R.string.setcat_animation_speed_balanced_desc),
+                                        AnimationSpeed.FAST.storageKey to stringResource(R.string.setcat_animation_speed_fast_desc)
                                     ),
                                     selectedKey = uiState.animationSpeed.storageKey,
                                     onSelectionChanged = { key ->

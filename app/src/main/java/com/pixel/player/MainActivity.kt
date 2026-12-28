@@ -154,6 +154,7 @@ import com.pixel.player.presentation.components.PlayerInternalNavigationBar
 import com.pixel.player.presentation.components.PlayerNavigationRail
 import com.pixel.player.presentation.components.SmartMixHost
 import com.pixel.player.presentation.components.UnifiedPlayerSheetV2
+import com.pixel.player.presentation.components.player.FullscreenVideoOverlayHost
 import com.pixel.player.presentation.components.player.TrackResumePromptHost
 import com.pixel.player.presentation.components.calculatePlayerSheetCollapsedTargetY
 import com.pixel.player.presentation.components.focusReachableWhile
@@ -233,8 +234,8 @@ private data class DismissUndoBarSlice(
 
 private const val SYSTEM_SPLASH_HANDOFF_MS = 150L
 
-/** Blur radius, in pixels, behind the fully expanded player when player expansion blur is on. */
-private const val PlayerExpansionBlurMaxPx = 120f
+/** Blur radius, in full-res pixels, behind the fully expanded player when expansion blur is on. */
+private const val PlayerExpansionBlurMaxPx = 76f
 
 /** The mini player stays compact and centred next to a navigation rail; slightly wider on expanded tablets. */
 private val MiniPlayerMaxWidth = 460.dp
@@ -359,8 +360,20 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
             }
         }
+        val hyperIslandWaitDeadlineMs = if (isOpenPlayerLaunch) {
+            android.os.SystemClock.uptimeMillis() + 500L
+        } else {
+            0L
+        }
         // The animated splash covers the app while it loads. Without it the system splash has to.
-        splashScreen.setKeepOnScreenCondition { !playAnimatedSplash && !(isThemeKnown && isFirstScreenComposed) }
+        // On a cold Xiaomi HyperIsland launch, also hold the splash briefly while the playing
+        // song hydrates (typically < 60 ms, capped at 500 ms) so Library/mini-player never flashes.
+        splashScreen.setKeepOnScreenCondition {
+            val waitingForHyperIslandHydration = isOpenPlayerLaunch &&
+                playerViewModel.pendingImmediateFullPlayer.value &&
+                android.os.SystemClock.uptimeMillis() < hyperIslandWaitDeadlineMs
+            !playAnimatedSplash && (!(isThemeKnown && isFirstScreenComposed) || waitingForHyperIslandHydration)
+        }
         if (playAnimatedSplash) {
             // PixelPlayerSplash's first frame is the system splash's last one, so the system view
             // only needs a short fade to cover device-specific icon rendering differences.
@@ -1115,12 +1128,18 @@ class MainActivity : ComponentActivity() {
                 // Read only in the draw and layer phases below, so a drag or back gesture never
                 // recomposes this tree.
                 val playerSheetState = playerViewModel.sheetState.collectAsStateWithLifecycle()
-                // 6px steps: cuts RenderEffect rebuilds across 0..120px by a third while staying
-                // visually indistinguishable after adaptive downscaling on 3K+ tablets.
+                // Continuous eased curve near 0 so blur glides smoothly out of sharpness with zero
+                // visible "pop" or chunky stepping; fine 0.5px/1px quantization lives in
+                // halfResolutionBlur against the 128-entry shared BlurEffectCache.
                 val expansionBlurRadiusPx = remember(playerViewModel) {
                     derivedStateOf {
-                        val fraction = playerViewModel.playerContentExpansionFraction.value
-                        (fraction * PlayerExpansionBlurMaxPx / 6f).roundToInt() * 6f
+                        val fraction = playerViewModel.playerContentExpansionFraction.value.coerceIn(0f, 1f)
+                        if (fraction <= 0.005f) {
+                            0f
+                        } else {
+                            val eased = fraction * (0.35f + 0.65f * fraction)
+                            eased * PlayerExpansionBlurMaxPx
+                        }
                     }
                 }
                 val playerFullyCoversContent = remember(playerViewModel, playerSheetState) {
@@ -1652,6 +1671,7 @@ class MainActivity : ComponentActivity() {
             containerWidth = containerWidth,
             navController = navController
         )
+        FullscreenVideoOverlayHost(playerViewModel = playerViewModel)
         TrackResumePromptHost(playerViewModel = playerViewModel)
     }
 

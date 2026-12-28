@@ -132,9 +132,14 @@
     <string name="setcat_smooth_corners_subtitle">Use complex shaped corners effectively improving aesthetics but may affect performance on low-end devices</string>
     <string name="setcat_animation_speed_label">Animation Speed</string>
     <string name="setcat_animation_speed_desc">Adjust the pace of transitions, panels, and motion effects across the app.</string>
+    <string name="setcat_animation_speed_slow">Slow</string>
+    <string name="setcat_animation_speed_slow_desc">Extra smooth, graceful cinematic motion.</string>
     <string name="setcat_animation_speed_relaxed">Relaxed</string>
+    <string name="setcat_animation_speed_relaxed_desc">Gentle, unhurried native transitions.</string>
     <string name="setcat_animation_speed_balanced">Balanced</string>
+    <string name="setcat_animation_speed_balanced_desc">Crisp Material 3 Expressive pace (recommended).</string>
     <string name="setcat_animation_speed_fast">Fast</string>
+    <string name="setcat_animation_speed_fast_desc">Snappy, ultra-responsive motion.</string>
     <string name="setcat_show_scrollbar_title">Show Scrollbar</string>
     <string name="setcat_show_scrollbar_subtitle">Display lateral scrollbar on music lists for quick scrolling</string>
     <string name="setcat_now_playing">Now Playing</string>

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -67,6 +69,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,12 +107,18 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixel.player.R
 import com.pixel.player.data.model.Song
+import com.pixel.player.data.service.TrackResumePromptBus
 import com.pixel.player.data.service.player.VideoPlaybackBridge
 import com.pixel.player.presentation.components.LocalMaterialTheme
+import com.pixel.player.presentation.components.rememberModalSheetState
 import com.pixel.player.presentation.components.scoped.rememberSmoothProgress
+import com.pixel.player.presentation.viewmodel.PlayerSheetState
+import com.pixel.player.presentation.viewmodel.PlayerViewModel
 import com.pixel.player.ui.theme.LocalAnimationSpeed
+import com.pixel.player.ui.theme.LocalPixelPlayerDarkTheme
 import com.pixel.player.ui.theme.RoundedSans
 import com.pixel.player.utils.formatDuration
 import kotlin.math.abs
@@ -252,17 +261,149 @@ internal fun EmbeddedPlayerVideoCard(
 }
 
 /**
+ * Root-level host for Fullscreen Video Mode mounted in `MainActivity` cleanly decoupled from
+ * `UnifiedPlayerSheetV2`'s orange/album player sheet.
+ *
+ * Because Fullscreen Video no longer forces the audio sheet to expand underneath it:
+ * - Opening a video from the Videos tab, bottom mini-player, or Xiaomi HyperIsland never flashes
+ *   the orange player screen.
+ * - Exiting Fullscreen returns straight onto the Videos Library + bottom mini-player smoothly.
+ * - Switching between Fullscreen Mode and Compact Card Mode remembers the user's last choice
+ *   across minimize/maximize cycles.
+ * - The "Pick up where you left off?" resume card renders right on top of the video layer.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FullscreenVideoOverlayHost(playerViewModel: PlayerViewModel) {
+    val isFullscreenOpen by VideoPlaybackBridge.isFullscreenOpen.collectAsStateWithLifecycle()
+    val instantEntry by VideoPlaybackBridge.instantFullscreenEntry.collectAsStateWithLifecycle()
+    val stableState by playerViewModel.stablePlayerState.collectAsStateWithLifecycle()
+    val hasActiveVideo by VideoPlaybackBridge.hasVideo.collectAsStateWithLifecycle()
+    val song = stableState.currentSong
+    val isCurrentVideo = hasActiveVideo ||
+        song?.mimeType?.startsWith("video/", ignoreCase = true) == true ||
+        song?.id?.startsWith("video:") == true
+
+    // If playback advances from a video into an audio track, smoothly exit Fullscreen Video
+    // and open the Audio Full Player instead.
+    LaunchedEffect(song?.id, isCurrentVideo, isFullscreenOpen) {
+        if (isFullscreenOpen && song != null && !isCurrentVideo) {
+            VideoPlaybackBridge.closeFullscreen(rememberCompactCard = false)
+            playerViewModel.expandPlayerSheet()
+        }
+    }
+
+    if (!isFullscreenOpen) return
+
+    val albumColorSchemePair by playerViewModel.currentAlbumArtColorSchemePair.collectAsStateWithLifecycle()
+    val isDarkTheme = LocalPixelPlayerDarkTheme.current
+    val baseScheme = MaterialTheme.colorScheme
+    val colorScheme = remember(albumColorSchemePair, isDarkTheme, baseScheme) {
+        albumColorSchemePair?.let { if (isDarkTheme) it.dark else it.light } ?: baseScheme
+    }
+
+    val currentPositionState = playerViewModel.currentPlaybackPosition.collectAsStateWithLifecycle()
+    val latestStableState = rememberUpdatedState(stableState)
+    val videoAspectRatio by VideoPlaybackBridge.videoAspectRatio.collectAsStateWithLifecycle()
+    val videoResolutionLabel by VideoPlaybackBridge.videoResolutionLabel.collectAsStateWithLifecycle()
+    val defaultPlaybackSpeed by playerViewModel.defaultPlaybackSpeed.collectAsStateWithLifecycle()
+    val songPlaybackSpeed by playerViewModel.currentSongPlaybackSpeed.collectAsStateWithLifecycle()
+    val skipBackSeconds by playerViewModel.skipBackSeconds.collectAsStateWithLifecycle()
+    val skipForwardSeconds by playerViewModel.skipForwardSeconds.collectAsStateWithLifecycle()
+    var showAudioOutputSheet by rememberSaveable { mutableStateOf(false) }
+
+    CompositionLocalProvider(LocalMaterialTheme provides colorScheme) {
+        if (song == null) {
+            // Brief cold-hydration cover (e.g. launching from HyperIsland after Recents swipe):
+            // solid obsidian canvas prevents any Home/orange-player flash until the song hydrates.
+            Dialog(
+                onDismissRequest = { VideoPlaybackBridge.closeFullscreen(rememberCompactCard = false) },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false,
+                )
+            ) {
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+            }
+            return@CompositionLocalProvider
+        }
+
+        val effectiveSpeed = songPlaybackSpeed ?: defaultPlaybackSpeed
+        val resolvedResolution = videoResolutionLabel ?: song.album.takeIf {
+            it == "4K" || it.endsWith("p", ignoreCase = true)
+        }
+
+        FullscreenVideoDialog(
+            song = song,
+            aspectRatio = videoAspectRatio,
+            resolutionLabel = resolvedResolution,
+            instantEntry = instantEntry,
+            isPlayingProvider = { latestStableState.value.isPlaying },
+            currentPositionProvider = { currentPositionState.value },
+            totalDuration = stableState.totalDuration.takeIf { it > 0L } ?: song.duration,
+            playbackSpeed = effectiveSpeed,
+            currentSongSpeedOnly = songPlaybackSpeed != null,
+            skipBackSeconds = skipBackSeconds,
+            skipForwardSeconds = skipForwardSeconds,
+            onPlayPause = playerViewModel::playPause,
+            onPrevious = playerViewModel::previousSong,
+            onNext = playerViewModel::nextSong,
+            onSeekTo = playerViewModel::seekTo,
+            onSpeedChange = playerViewModel::setPlaybackSpeed,
+            onCurrentSongSpeedOnlyChange = { enabled ->
+                playerViewModel.setPlaybackSpeedCurrentSongOnly(enabled, effectiveSpeed)
+            },
+            onOpenAudioOutput = { showAudioOutputSheet = true },
+            onEnteredFullscreen = {
+                // If we entered Fullscreen from Compact Card Mode, silently collapse the card
+                // behind the now-opaque video so exiting Fullscreen later lands straight on the
+                // Videos Library + bottom bar with zero orange flash.
+                if (playerViewModel.sheetState.value == PlayerSheetState.EXPANDED) {
+                    playerViewModel.collapsePlayerSheetImmediately()
+                }
+            },
+            onEnterBackgroundAudio = {
+                VideoPlaybackBridge.closeFullscreen(rememberCompactCard = false)
+            },
+            onPrepareSwitchToCompactView = {
+                // Place Compact Card Mode cleanly at 1f behind the opaque black video BEFORE
+                // Fullscreen fades out, creating a seamless Full <-> Card morph.
+                VideoPlaybackBridge.setPreferCompactCard(true)
+                playerViewModel.expandPlayerSheetImmediately()
+            },
+            onSwitchToCompactView = {
+                VideoPlaybackBridge.closeFullscreen(rememberCompactCard = true)
+            },
+            onBackToLibrary = {
+                VideoPlaybackBridge.closeFullscreen(rememberCompactCard = false)
+            },
+        )
+
+        if (showAudioOutputSheet) {
+            AudioOutputBottomSheet(
+                sheetState = rememberModalSheetState(skipPartiallyExpanded = true),
+                onDismiss = { showAudioOutputSheet = false },
+                isPlaying = stableState.isPlaying,
+            )
+        }
+    }
+}
+
+/**
  * Immersive edge-to-edge Fullscreen Video Player matching PixelPlayer's Material 3 Expressive UI,
  * with display-cutout safe controls, phone/tablet responsive sizing, floating title under the top
  * bar, audio-style PlaybackSpeedBottomSheet, press-and-hold 2× fast-forward, pinch-to-zoom Fit/Fill,
  * brightness/volume gestures, cumulative double-tap skip, background audio mode, Connect Device
- * output switcher, and 144 Hz smooth seekbar.
+ * output switcher, in-window Resume prompt, and 144 Hz smooth seekbar.
  */
 @Composable
 internal fun FullscreenVideoDialog(
     song: Song,
     aspectRatio: Float,
     resolutionLabel: String?,
+    instantEntry: Boolean = false,
     isPlayingProvider: () -> Boolean,
     currentPositionProvider: () -> Long,
     totalDuration: Long,
@@ -277,9 +418,10 @@ internal fun FullscreenVideoDialog(
     onSpeedChange: (Float) -> Unit,
     onCurrentSongSpeedOnlyChange: (Boolean) -> Unit,
     onOpenAudioOutput: () -> Unit,
+    onEnteredFullscreen: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
+    onPrepareSwitchToCompactView: () -> Unit,
     onSwitchToCompactView: () -> Unit,
-    onPrepareBackToLibrary: () -> Unit,
     onBackToLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -311,23 +453,30 @@ internal fun FullscreenVideoDialog(
         val view = LocalView.current
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
         val scope = rememberCoroutineScope()
-        var isPresented by remember { mutableStateOf(false) }
+        val latestOnEntered by rememberUpdatedState(onEnteredFullscreen)
+        var isPresented by remember { mutableStateOf(instantEntry) }
         var isDismissing by remember { mutableStateOf(false) }
 
         LaunchedEffect(Unit) {
-            isPresented = true
+            if (!isPresented) {
+                isPresented = true
+                delay(animationSpeed.scaledDuration(210).toLong().coerceAtLeast(80L))
+            }
+            if (!isDismissing) {
+                latestOnEntered()
+            }
         }
 
         val enterExitAlpha by animateFloatAsState(
             targetValue = if (isPresented) 1f else 0f,
             animationSpec = tween(
-                durationMillis = animationSpeed.scaledDuration(200),
+                durationMillis = animationSpeed.scaledDuration(180),
                 easing = FastOutSlowInEasing
             ),
             label = "fullscreenVideoAlpha"
         )
         val enterExitScale by animateFloatAsState(
-            targetValue = if (isPresented) 1f else 0.93f,
+            targetValue = if (isPresented) 1f else 0.94f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
@@ -341,22 +490,20 @@ internal fun FullscreenVideoDialog(
         ) {
             if (isDismissing) return
             isDismissing = true
-            // When returning to the library, start collapsing the underlying player sheet first
-            // so the fullscreen video fades directly onto the Videos Library + bottom mini-player
-            // instead of flashing the expanded audio/card player behind it.
             beforeAnimation?.invoke()
             scope.launch {
                 if (beforeAnimation != null) {
-                    delay(animationSpeed.scaledDuration(90).toLong().coerceAtLeast(40L))
+                    // Let the prepared compact card settle for 1 frame before fading out over it.
+                    delay(16L)
                 }
                 isPresented = false
-                delay(animationSpeed.scaledDuration(170).toLong().coerceAtLeast(60L))
+                delay(animationSpeed.scaledDuration(165).toLong().coerceAtLeast(50L))
                 action()
             }
         }
 
         BackHandler(enabled = !isDismissing) {
-            animateExit(beforeAnimation = onPrepareBackToLibrary, action = onBackToLibrary)
+            animateExit(action = onBackToLibrary)
         }
 
         DisposableEffect(dialogWindow, view) {
@@ -406,14 +553,15 @@ internal fun FullscreenVideoDialog(
                 onSpeedChange = onSpeedChange,
                 onCurrentSongSpeedOnlyChange = onCurrentSongSpeedOnlyChange,
                 onOpenAudioOutput = onOpenAudioOutput,
-                onEnterBackgroundAudio = {
-                    animateExit(beforeAnimation = onPrepareBackToLibrary, action = onEnterBackgroundAudio)
-                },
+                onEnterBackgroundAudio = { animateExit(action = onEnterBackgroundAudio) },
                 onToggleOrientation = { forceLandscape = !forceLandscape },
-                onSwitchToCompactView = { animateExit(action = onSwitchToCompactView) },
-                onBackToLibrary = {
-                    animateExit(beforeAnimation = onPrepareBackToLibrary, action = onBackToLibrary)
+                onSwitchToCompactView = {
+                    animateExit(
+                        beforeAnimation = onPrepareSwitchToCompactView,
+                        action = onSwitchToCompactView
+                    )
                 },
+                onBackToLibrary = { animateExit(action = onBackToLibrary) },
             )
         }
     }
@@ -516,9 +664,11 @@ private fun FullscreenVideoContent(
         isVisible = showControls && !controlsLocked,
     )
 
-    // Auto-hide controls cleanly while playing (paused while scrubbing or speed sheet is open).
-    LaunchedEffect(showControls, isPlaying, interactionNonce, isScrubbing, showSpeedSheet, isHoldSpeedBoost) {
-        if (showControls && isPlaying && !isScrubbing && !showSpeedSheet && !isHoldSpeedBoost) {
+    val resumePrompt by TrackResumePromptBus.prompt.collectAsStateWithLifecycle()
+
+    // Auto-hide controls cleanly while playing (paused while scrubbing, speed sheet, or resume prompt is open).
+    LaunchedEffect(showControls, isPlaying, interactionNonce, isScrubbing, showSpeedSheet, isHoldSpeedBoost, resumePrompt) {
+        if (showControls && isPlaying && !isScrubbing && !showSpeedSheet && !isHoldSpeedBoost && resumePrompt == null) {
             delay(3_500L)
             showControls = false
         }
@@ -1212,6 +1362,44 @@ private fun FullscreenVideoContent(
                                 }
                             }
                         }
+                    }
+                }
+            }
+            // In-window "Pick up where you left off?" overlay rendered right ON TOP of Fullscreen Video
+            // so the user can always tap Resume or Start Over without the prompt getting trapped behind.
+            val activeResumePrompt = resumePrompt
+            if (activeResumePrompt != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { TrackResumePromptBus.clear(activeResumePrompt.mediaId) }
+                        )
+                        .padding(horizontal = safeHorizontal, vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayerSheetTheme {
+                        TrackResumePromptCard(
+                            prompt = activeResumePrompt,
+                            onResume = {
+                                TrackResumePromptBus.clear(activeResumePrompt.mediaId)
+                                onSeekTo(activeResumePrompt.positionMs)
+                            },
+                            onStartOver = {
+                                TrackResumePromptBus.startOver(activeResumePrompt.mediaId)
+                                onSeekTo(0L)
+                            },
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                        )
                     }
                 }
             }

@@ -179,7 +179,8 @@ internal fun ScreenSurface(
     val transition = animatedVisibilityScope.transition
     val screenMotion = LocalScreenMotion.current
     val durationMillis = screenMotion?.durationMillis(myEntry?.id) ?: SCREEN_TRANSITION_DURATION
-    val depthMillis = minOf(durationMillis, DepthEffectMaxMillis)
+    val scaledDepthMax = (DepthEffectMaxMillis * (screenMotion?.durationScale ?: 1f)).roundToInt().coerceAtLeast(80)
+    val depthMillis = minOf(durationMillis, scaledDepthMax)
     // Linear while seeking, so the surfaces follow the finger. Easing is applied only to the
     // reveal and the committed dismissal below.
     val surfaceVisibility = transition.animateFloat(
@@ -247,14 +248,29 @@ internal fun ScreenSurface(
             if (!navigationBlur || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 0f
             } else {
-                val blurDp = NavigationBlurRadiusDp * depthAmount()
-                if (blurDp <= 0.1f) 0f else (with(localDensity) { blurDp.dp.toPx() } / 4f).roundToInt() * 4f
+                val amount = depthAmount().coerceIn(0f, 1f)
+                if (amount <= 0.005f) 0f
+                else {
+                    // Smooth quadratic ease-in near 0 prevents a sudden blur pop on swipe start/end;
+                    // fine quantization happens in downscaled coordinates inside halfResolutionBlur.
+                    val eased = amount * (0.4f + 0.6f * amount)
+                    with(localDensity) { (NavigationBlurRadiusDp * eased).dp.toPx() }
+                }
             }
         }
     }
     val roundedShapeCache = remember { ScreenCornerShapeCache() }
     // Screens arrive from the end side of the reading direction and leave towards it.
     val endSide = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    // Remember the blur modifier so navigation recompositions never tear down and recreate the
+    // offscreen graphicsLayer RenderNodes mid-transition.
+    val navBlurModifier = remember(navigationBlur, navBlurRadiusPx) {
+        if (navigationBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.halfResolutionBlur(navBlurRadiusPx)
+        } else {
+            Modifier
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -262,13 +278,7 @@ internal fun ScreenSurface(
                 .fillMaxSize()
                 // Run navigation blur through halfResolutionBlur (adaptive 1/2 to 1/4 scale on
                 // 3.2K tablets) instead of blurring the full-resolution screen buffer.
-                .then(
-                    if (navigationBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.halfResolutionBlur(navBlurRadiusPx)
-                    } else {
-                        Modifier
-                    }
-                )
+                .then(navBlurModifier)
                 .graphicsLayer {
                     var radius = cornerRadius.value
                     val visibility = surfaceVisibility.value.coerceIn(0f, 1f)

@@ -2754,12 +2754,32 @@ class PlayerViewModel @Inject constructor(
         return isMoved
     }
 
+    private fun isCurrentSongVideo(): Boolean {
+        val current = playbackStateHolder.stablePlayerState.value.currentSong
+        return VideoPlaybackBridge.hasVideo.value ||
+            current?.id?.startsWith("video:") == true ||
+            current?.mimeType?.startsWith("video/", ignoreCase = true) == true
+    }
+
     fun togglePlayerSheetState() {
         if (_sheetState.value == PlayerSheetState.COLLAPSED) {
-            playbackStateHolder.syncPositionImmediately()
-            _sheetState.value = PlayerSheetState.EXPANDED
+            openPlayerFromMiniPlayer()
         } else {
             _sheetState.value = PlayerSheetState.COLLAPSED
+        }
+    }
+
+    /**
+     * Reopens the player from the bottom mini-player bar, honoring the user's last chosen video
+     * mode: Fullscreen Mode opens directly without flashing the audio sheet; Compact Card Mode
+     * expands the sheet cleanly.
+     */
+    fun openPlayerFromMiniPlayer() {
+        if (isCurrentSongVideo() && !VideoPlaybackBridge.preferCompactCard.value) {
+            collapsePlayerSheetImmediately()
+            VideoPlaybackBridge.openFullscreen()
+        } else {
+            expandPlayerSheet()
         }
     }
 
@@ -2768,11 +2788,30 @@ class PlayerViewModel @Inject constructor(
         _sheetState.value = PlayerSheetState.EXPANDED
     }
 
+    /** Expands the full player sheet immediately at 1f (no slide animation). */
+    fun expandPlayerSheetImmediately() {
+        playbackStateHolder.syncPositionImmediately()
+        _sheetState.value = PlayerSheetState.EXPANDED
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playerContentExpansionFraction.snapTo(1f)
+        }
+    }
+
     /** Closes the full player, and keeps one that is still waiting for its song from opening. */
     fun collapsePlayerSheet() {
         _pendingImmediateFullPlayer.value = false
         _sheetState.value = PlayerSheetState.COLLAPSED
         cancelFullPlayerRequest()
+    }
+
+    /** Collapses the player sheet immediately to 0f (no slide animation). */
+    fun collapsePlayerSheetImmediately() {
+        _pendingImmediateFullPlayer.value = false
+        _sheetState.value = PlayerSheetState.COLLAPSED
+        cancelFullPlayerRequest()
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playerContentExpansionFraction.snapTo(0f)
+        }
     }
 
     internal suspend fun resolveIndexedAlbumId(albumId: Long, songId: String?): Long {
@@ -3722,8 +3761,8 @@ class PlayerViewModel @Inject constructor(
             hideDismissUndoBar()
             val isExternalVideo = opened.song.mimeType?.startsWith("video/", ignoreCase = true) == true
             if (isExternalVideo) {
-                expandPlayerSheet()
-                VideoPlaybackBridge.requestOpenFullscreen()
+                collapsePlayerSheetImmediately()
+                VideoPlaybackBridge.openFullscreen()
             } else {
                 collapsePlayerSheet()
             }
@@ -3785,11 +3824,6 @@ class PlayerViewModel @Inject constructor(
      */
     fun openFullPlayerImmediately() {
         fullPlayerRequest?.cancel()
-        _pendingImmediateFullPlayer.value = true
-        _sheetState.value = PlayerSheetState.EXPANDED
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            playerContentExpansionFraction.snapTo(1f)
-        }
         connectToSession()
         val activePlayer = mediaController?.takeIf { it.isConnected }
             ?: dualPlayerEngine.masterPlayerOrNull?.let { dualPlayerEngine.presentedPlayer }
@@ -3814,8 +3848,19 @@ class PlayerViewModel @Inject constructor(
         val isVideoNow = VideoPlaybackBridge.hasVideo.value ||
             currentSongNow?.id?.startsWith("video:") == true ||
             currentSongNow?.mimeType?.startsWith("video/", ignoreCase = true) == true
-        if (isVideoNow) {
-            VideoPlaybackBridge.requestOpenFullscreen()
+
+        // When a video's last mode is Fullscreen, open Fullscreen directly WITHOUT expanding
+        // the orange audio player sheet (instant opaque Frame 0, zero flash on HyperIsland launch!).
+        if (isVideoNow && !VideoPlaybackBridge.preferCompactCard.value) {
+            collapsePlayerSheetImmediately()
+            VideoPlaybackBridge.openFullscreen(instant = true)
+            return
+        }
+
+        _pendingImmediateFullPlayer.value = true
+        _sheetState.value = PlayerSheetState.EXPANDED
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playerContentExpansionFraction.snapTo(1f)
         }
         if (currentSongNow != null) {
             playbackStateHolder.syncPositionImmediately()
@@ -3827,16 +3872,18 @@ class PlayerViewModel @Inject constructor(
         } else {
             fullPlayerRequest = viewModelScope.launch {
                 val hydratedSong = stablePlayerState.first { it.currentSong != null }.currentSong
-                if (VideoPlaybackBridge.hasVideo.value ||
+                val isHydratedVideo = VideoPlaybackBridge.hasVideo.value ||
                     hydratedSong?.id?.startsWith("video:") == true ||
                     hydratedSong?.mimeType?.startsWith("video/", ignoreCase = true) == true
-                ) {
-                    VideoPlaybackBridge.requestOpenFullscreen()
+                if (isHydratedVideo && !VideoPlaybackBridge.preferCompactCard.value) {
+                    collapsePlayerSheetImmediately()
+                    VideoPlaybackBridge.openFullscreen(instant = true)
+                } else {
+                    playbackStateHolder.syncPositionImmediately()
+                    _sheetState.value = PlayerSheetState.EXPANDED
+                    playerContentExpansionFraction.snapTo(1f)
+                    _pendingImmediateFullPlayer.value = false
                 }
-                playbackStateHolder.syncPositionImmediately()
-                _sheetState.value = PlayerSheetState.EXPANDED
-                playerContentExpansionFraction.snapTo(1f)
-                _pendingImmediateFullPlayer.value = false
             }
         }
     }

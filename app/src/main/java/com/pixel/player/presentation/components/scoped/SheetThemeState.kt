@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.luminance
 import com.pixel.player.data.model.Song
 import com.pixel.player.data.preferences.ThemePreference
 import com.pixel.player.presentation.viewmodel.ColorSchemePair
+import com.pixel.player.ui.theme.LocalAnimationSpeed
 import com.pixel.player.ui.theme.LocalPixelPlayerDarkTheme
 import com.pixel.player.ui.theme.withAmoledSurfaces
 
@@ -75,9 +76,11 @@ internal fun rememberSheetThemeState(
     currentSong: Song?,
     preparingSongId: String?,
     systemColorScheme: ColorScheme,
-    isAmoledTheme: Boolean = false
+    isAmoledTheme: Boolean = false,
+    startOpaque: Boolean = false
 ): SheetThemeState {
     val isAlbumArtTheme = playerThemePreference == ThemePreference.ALBUM_ART
+    val animationSpeed = LocalAnimationSpeed.current
 
     val isPreparingPlayback = remember(preparingSongId, currentSong?.id) {
         preparingSongId != null && preparingSongId == currentSong?.id
@@ -100,14 +103,24 @@ internal fun rememberSheetThemeState(
         )
     }
 
-    val miniAppearProgress = remember { Animatable(0f) }
-    LaunchedEffect(currentSong?.id) {
-        if (currentSong == null) {
+    // When a song is already active on first composition (e.g. launching from Xiaomi HyperIsland
+    // or media notification) or opening directly expanded, start immediately opaque (1f) so the
+    // full player never flashes transparent over the Library screen for 1–10 frames.
+    val miniAppearProgress = remember {
+        Animatable(if (currentSong != null || startOpaque) 1f else 0f)
+    }
+    LaunchedEffect(currentSong?.id, startOpaque) {
+        if (currentSong == null && !startOpaque) {
             miniAppearProgress.snapTo(0f)
+        } else if (startOpaque) {
+            if (miniAppearProgress.value < 1f) miniAppearProgress.snapTo(1f)
         } else if (miniAppearProgress.value < 1f) {
             miniAppearProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                animationSpec = tween(
+                    durationMillis = animationSpeed.scaledDuration(220),
+                    easing = FastOutSlowInEasing
+                )
             )
         }
     }

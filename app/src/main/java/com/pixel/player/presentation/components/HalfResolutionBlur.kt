@@ -21,6 +21,13 @@ import kotlin.math.roundToInt
 private const val TargetBlurShortEdgePx = 540
 
 /**
+ * Upper bound for blur sigma in the downscaled offscreen buffer (36 px downscaled = 72 px on
+ * phones and 144 px on 3.2K tablets), keeping GPU fragment shader taps fast at 120–144 Hz while
+ * delivering rich frosted glass.
+ */
+private const val MaxDownscaledBlurRadiusPx = 36f
+
+/**
  * Blurs the content by [radiusPx], a radius in full-resolution pixels, in an adaptively downscaled
  * offscreen layer (1/2 scale on 1080p phones, up to 1/4 scale on 3K+ tablets) so GPU fillrate and
  * Gaussian kernel taps stay bounded on high-resolution, high-refresh-rate displays. At radius 0
@@ -64,7 +71,14 @@ internal fun Modifier.halfResolutionBlur(radiusPx: State<Float>): Modifier {
         .graphicsLayer {
             val rawRadius = radiusPx.value
             val scaledRadius = if (rawRadius > 0f) {
-                (rawRadius / divisor).roundToInt().toFloat().coerceAtLeast(1f)
+                val rawScaled = (rawRadius / divisor).coerceAtMost(MaxDownscaledBlurRadiusPx)
+                when {
+                    rawScaled <= 0.12f -> 0f
+                    // Half-pixel steps near 0 make the transition from sharp to blurred completely
+                    // imperceptible with zero sudden "pop" at animation start/end.
+                    rawScaled <= 4f -> (rawScaled * 2f).roundToInt() / 2f
+                    else -> rawScaled.roundToInt().toFloat()
+                }
             } else {
                 0f
             }

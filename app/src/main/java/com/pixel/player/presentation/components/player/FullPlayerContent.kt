@@ -318,39 +318,12 @@ fun FullPlayerContent(
     val videoResolutionLabel by VideoPlaybackBridge.videoResolutionLabel.collectAsStateWithLifecycle()
     val videoCodecLabel by VideoPlaybackBridge.videoCodecLabel.collectAsStateWithLifecycle()
     val videoFrameRate by VideoPlaybackBridge.videoFrameRate.collectAsStateWithLifecycle()
-    val openFullscreenNonce by VideoPlaybackBridge.openFullscreenNonce.collectAsStateWithLifecycle()
+    val isFullscreenVideoOpen by VideoPlaybackBridge.isFullscreenOpen.collectAsStateWithLifecycle()
     val isCurrentVideo = hasActiveVideo ||
         song.mimeType?.startsWith("video/", ignoreCase = true) == true ||
         song.id.startsWith("video:")
-    var preferCompactVideoCard by rememberSaveable { mutableStateOf(false) }
-    var showFullscreenVideo by rememberSaveable {
-        mutableStateOf(
-            isCurrentVideo &&
-                !preferCompactVideoCard &&
-                currentSheetState == PlayerSheetState.EXPANDED
-        )
-    }
-    var handledFullscreenNonce by rememberSaveable { mutableLongStateOf(0L) }
     val skipBackSeconds by playerViewModel.skipBackSeconds.collectAsStateWithLifecycle()
     val skipForwardSeconds by playerViewModel.skipForwardSeconds.collectAsStateWithLifecycle()
-
-    // Videos always default to Fullscreen Mode when launched from the library or reopened from the
-    // bottom mini-player bar. The compact embedded player card is only shown when the user explicitly
-    // taps the Full <-> Compact view switch button.
-    LaunchedEffect(song.id, isCurrentVideo, currentSheetState, openFullscreenNonce, preferCompactVideoCard) {
-        if (!isCurrentVideo) {
-            preferCompactVideoCard = false
-            showFullscreenVideo = false
-        } else if (currentSheetState == PlayerSheetState.COLLAPSED) {
-            preferCompactVideoCard = false
-        } else if (openFullscreenNonce > handledFullscreenNonce) {
-            handledFullscreenNonce = openFullscreenNonce
-            preferCompactVideoCard = false
-            showFullscreenVideo = true
-        } else if (currentSheetState == PlayerSheetState.EXPANDED && !preferCompactVideoCard) {
-            showFullscreenVideo = true
-        }
-    }
     
     val lyricsSearchUiState by playerViewModel.lyricsSearchUiState.collectAsStateWithLifecycle()
 
@@ -499,7 +472,11 @@ fun FullPlayerContent(
     val isTooShortForCover = !isFoldableTwoPane && !isCompactLandscape &&
         LocalWindowInfo.current.containerDpSize.height < 400.dp + 80.dp * LocalDensity.current.fontScale
     val controlsScroll = rememberScrollState()
-    val sectionGates = remember { SectionGates() }
+    val sectionGates = remember {
+        val startExpanded = currentSheetState == PlayerSheetState.EXPANDED &&
+            expansionFractionProvider() >= 0.99f
+        SectionGates(initiallyOpen = startExpanded)
+    }
 
     val onLyricsClick = {
         if (isFoldableTwoPane) {
@@ -728,7 +705,7 @@ fun FullPlayerContent(
             EmbeddedPlayerVideoCard(
                 aspectRatio = videoAspectRatio,
                 resolutionLabel = videoResolutionLabel,
-                isAttached = currentSheetState == PlayerSheetState.EXPANDED && !showFullscreenVideo,
+                isAttached = currentSheetState == PlayerSheetState.EXPANDED && !isFullscreenVideoOpen,
                 maxHeight = videoHeight,
                 skipBackSeconds = skipBackSeconds,
                 skipForwardSeconds = skipForwardSeconds,
@@ -737,10 +714,7 @@ fun FullPlayerContent(
                         .coerceIn(0L, totalDurationProvider().coerceAtLeast(0L))
                     onSeek(target)
                 },
-                onOpenFullscreen = {
-                    preferCompactVideoCard = false
-                    showFullscreenVideo = true
-                },
+                onOpenFullscreen = { VideoPlaybackBridge.openFullscreen() },
                 modifier = modifier
             )
         } else {
@@ -1212,16 +1186,17 @@ fun FullPlayerContent(
             }
         }
     }
+    val animationSpeed = com.pixel.player.ui.theme.LocalAnimationSpeed.current
     AnimatedVisibility(
         visibleState = lyricsSheetVisibility,
         enter = slideInVertically(
             initialOffsetY = { it / 5 },
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+            animationSpec = tween(durationMillis = animationSpeed.scaledDuration(220), easing = FastOutSlowInEasing)
+        ) + fadeIn(animationSpec = tween(durationMillis = animationSpeed.scaledDuration(160))),
         exit = slideOutVertically(
             targetOffsetY = { it / 6 },
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-        ) + fadeOut(animationSpec = tween(durationMillis = 120))
+            animationSpec = tween(durationMillis = animationSpeed.scaledDuration(180), easing = FastOutSlowInEasing)
+        ) + fadeOut(animationSpec = tween(durationMillis = animationSpeed.scaledDuration(120)))
     ) {
         LyricsSheet(
             stablePlayerStateFlow = playerViewModel.stablePlayerState,
@@ -1296,49 +1271,6 @@ fun FullPlayerContent(
             onPrevious = onPrevious,
             onNext = onNext,
             onDismiss = { showStandbyVisualizer = false },
-        )
-    }
-
-    if (showFullscreenVideo) {
-        val effectivePlaybackSpeed = songPlaybackSpeed ?: defaultPlaybackSpeed
-        FullscreenVideoDialog(
-            song = song,
-            aspectRatio = videoAspectRatio,
-            resolutionLabel = videoResolutionLabel,
-            isPlayingProvider = isPlayingProvider,
-            currentPositionProvider = currentPositionProvider,
-            totalDuration = totalDurationProvider(),
-            playbackSpeed = effectivePlaybackSpeed,
-            currentSongSpeedOnly = songPlaybackSpeed != null,
-            skipBackSeconds = skipBackSeconds,
-            skipForwardSeconds = skipForwardSeconds,
-            onPlayPause = onPlayPause,
-            onPrevious = onPrevious,
-            onNext = onNext,
-            onSeekTo = onSeek,
-            onSpeedChange = playerViewModel::setPlaybackSpeed,
-            onCurrentSongSpeedOnlyChange = { enabled ->
-                playerViewModel.setPlaybackSpeedCurrentSongOnly(enabled, effectivePlaybackSpeed)
-            },
-            onOpenAudioOutput = { showAudioOutputSheet = true },
-            onEnterBackgroundAudio = {
-                preferCompactVideoCard = false
-                showFullscreenVideo = false
-                onCollapse()
-            },
-            onSwitchToCompactView = {
-                preferCompactVideoCard = true
-                showFullscreenVideo = false
-            },
-            onPrepareBackToLibrary = {
-                preferCompactVideoCard = false
-                onCollapse()
-            },
-            onBackToLibrary = {
-                preferCompactVideoCard = false
-                showFullscreenVideo = false
-                onCollapse()
-            },
         )
     }
 
@@ -2015,10 +1947,11 @@ private fun FullPlayerTwoPaneFoldableContent(
     isRightPaneVisible: Boolean,
     rightPaneContent: @Composable (Modifier) -> Unit
 ) {
+    val animationSpeed = com.pixel.player.ui.theme.LocalAnimationSpeed.current
     val transitionProgressState = animateFloatAsState(
         targetValue = if (isRightPaneVisible) 1f else 0f,
         animationSpec = tween(
-            durationMillis = 280,
+            durationMillis = animationSpeed.scaledDuration(280),
             easing = FastOutSlowInEasing
         ),
         label = "foldableTwoPaneTransition"
@@ -2704,13 +2637,18 @@ private fun TimeLabel(
  * player opens all of them, and building them together takes longer than a frame.
  */
 @Stable
-private class SectionGate(private val openingFrame: Int) {
-    var isOpen by mutableStateOf(false)
+private class SectionGate(private val openingFrame: Int, initiallyOpen: Boolean = false) {
+    var isOpen by mutableStateOf(initiallyOpen)
         private set
 
     suspend fun open() {
         if (isOpen) return
         repeat(openingFrame) { withFrameNanos { } }
+        isOpen = true
+    }
+
+    /** Opens synchronously with zero placeholder frames when jumping straight to full expansion. */
+    fun openImmediately() {
         isOpen = true
     }
 
@@ -2721,11 +2659,11 @@ private class SectionGate(private val openingFrame: Int) {
 
 /** Kept outside the layouts, so an open player keeps its content when the window changes shape. */
 @Stable
-private class SectionGates {
-    val cover = SectionGate(openingFrame = 0)
-    val metadata = SectionGate(openingFrame = 1)
-    val progress = SectionGate(openingFrame = 2)
-    val controls = SectionGate(openingFrame = 3)
+private class SectionGates(initiallyOpen: Boolean = false) {
+    val cover = SectionGate(openingFrame = 0, initiallyOpen = initiallyOpen)
+    val metadata = SectionGate(openingFrame = 1, initiallyOpen = initiallyOpen)
+    val progress = SectionGate(openingFrame = 2, initiallyOpen = initiallyOpen)
+    val controls = SectionGate(openingFrame = 3, initiallyOpen = initiallyOpen)
 }
 
 @Composable
@@ -2776,7 +2714,11 @@ private fun DelayedContent(
             }
 
             if (isExpandedOverride) {
-                gate.open()
+                if (expansionFractionProvider() >= 0.99f) {
+                    gate.openImmediately()
+                } else {
+                    gate.open()
+                }
             } else {
                 snapshotFlow { expansionFractionProvider().coerceIn(0f, 1f) }
                     .first { fraction -> fraction <= 0.001f }

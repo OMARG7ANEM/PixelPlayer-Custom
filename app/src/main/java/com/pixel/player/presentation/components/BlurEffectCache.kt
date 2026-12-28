@@ -36,9 +36,9 @@ class BlurEffectCache {
     }
 
     private companion object {
-        private const val MAX_SHARED_EFFECTS = 48
+        private const val MAX_SHARED_EFFECTS = 128
         private val poolLock = Any()
-        private val sharedPool = object : LinkedHashMap<Float, RenderEffect>(32, 0.75f, true) {
+        private val sharedPool = object : LinkedHashMap<Float, RenderEffect>(64, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Float, RenderEffect>?): Boolean =
                 size > MAX_SHARED_EFFECTS
         }

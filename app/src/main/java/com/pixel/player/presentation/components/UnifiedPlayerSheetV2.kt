@@ -553,7 +553,8 @@ fun UnifiedPlayerSheetV2(
         currentSong = currentSong,
         preparingSongId = preparingSongId,
         systemColorScheme = MaterialTheme.colorScheme,
-        isAmoledTheme = LocalPixelPlayerAmoledTheme.current
+        isAmoledTheme = LocalPixelPlayerAmoledTheme.current,
+        startOpaque = pendingImmediateFullPlayer || currentSheetContentState == PlayerSheetState.EXPANDED
     )
     val albumColorScheme = sheetThemeState.albumColorScheme
     val isPreparingPlayback = sheetThemeState.isPreparingPlayback
@@ -598,7 +599,7 @@ fun UnifiedPlayerSheetV2(
         collapsedDismissOffsetY = collapsedDismissOffsetY,
         collapsedDismissEnabled = miniPlayerSwipeToSkip,
         collapsedDismissTravelPxProvider = collapsedDismissTravelPxProvider,
-        onExpandSheetState = { playerViewModel.expandPlayerSheet() },
+        onExpandSheetState = { playerViewModel.openPlayerFromMiniPlayer() },
         onCollapseSheetState = { playerViewModel.collapsePlayerSheet() },
         onDraggingChange = sheetBackAndDragState.onDraggingChange,
         onDraggingPlayerAreaChange = sheetBackAndDragState.onDraggingPlayerAreaChange,

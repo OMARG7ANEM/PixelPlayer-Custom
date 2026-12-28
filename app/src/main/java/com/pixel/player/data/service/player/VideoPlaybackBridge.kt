@@ -38,12 +38,39 @@ object VideoPlaybackBridge {
     private val _videoFrameRate = MutableStateFlow<Int?>(null)
     val videoFrameRate: StateFlow<Int?> = _videoFrameRate.asStateFlow()
 
-    private val _openFullscreenNonce = MutableStateFlow(0L)
-    val openFullscreenNonce: StateFlow<Long> = _openFullscreenNonce.asStateFlow()
+    private val _isFullscreenOpen = MutableStateFlow(false)
+    val isFullscreenOpen: StateFlow<Boolean> = _isFullscreenOpen.asStateFlow()
 
-    /** Signals the Full Player to open Fullscreen Video Mode immediately (even for the same video). */
-    fun requestOpenFullscreen() {
-        _openFullscreenNonce.value = _openFullscreenNonce.value + 1L
+    /**
+     * When true, Fullscreen Video presents immediately opaque on Frame 0 (zero fade-in exposing
+     * the underlying Library/mini-player), used when launching directly from Xiaomi HyperIsland.
+     */
+    private val _instantFullscreenEntry = MutableStateFlow(false)
+    val instantFullscreenEntry: StateFlow<Boolean> = _instantFullscreenEntry.asStateFlow()
+
+    /**
+     * Remembers the user's last video viewing mode across minimize/maximize & HyperIsland:
+     * `false` = Fullscreen Mode (default), `true` = Compact Embedded Card Mode.
+     */
+    private val _preferCompactCard = MutableStateFlow(false)
+    val preferCompactCard: StateFlow<Boolean> = _preferCompactCard.asStateFlow()
+
+    fun openFullscreen(instant: Boolean = false) {
+        _instantFullscreenEntry.value = instant
+        _preferCompactCard.value = false
+        _isFullscreenOpen.value = true
+    }
+
+    fun closeFullscreen(rememberCompactCard: Boolean = false) {
+        if (rememberCompactCard) {
+            _preferCompactCard.value = true
+        }
+        _instantFullscreenEntry.value = false
+        _isFullscreenOpen.value = false
+    }
+
+    fun setPreferCompactCard(preferCompact: Boolean) {
+        _preferCompactCard.value = preferCompact
     }
 
     private var activePlayer: Player? = null
@@ -65,6 +92,7 @@ object VideoPlaybackBridge {
             player.clearVideoSurface()
             activePlayer = null
             _hasVideo.value = false
+            _isFullscreenOpen.value = false
             _videoResolutionLabel.value = null
             _videoCodecLabel.value = null
             _videoFrameRate.value = null

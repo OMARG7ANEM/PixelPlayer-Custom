@@ -15,10 +15,15 @@ enum class AnimationSpeed(
     /** Multiplier applied to spring stiffness (<1 gentler/relaxed, >1 snappier/fast). */
     val stiffnessMultiplier: Float
 ) {
+    SLOW(
+        storageKey = "slow",
+        durationScale = 1.75f,
+        stiffnessMultiplier = 0.38f
+    ),
     RELAXED(
         storageKey = "relaxed",
         durationScale = 1.35f,
-        stiffnessMultiplier = 0.60f
+        stiffnessMultiplier = 0.62f
     ),
     BALANCED(
         storageKey = "balanced",
@@ -27,8 +32,8 @@ enum class AnimationSpeed(
     ),
     FAST(
         storageKey = "fast",
-        durationScale = 0.60f,
-        stiffnessMultiplier = 1.75f
+        durationScale = 0.62f,
+        stiffnessMultiplier = 1.70f
     );
 
     fun scaledDuration(baseMillis: Int, minMillis: Int = 40): Int {
