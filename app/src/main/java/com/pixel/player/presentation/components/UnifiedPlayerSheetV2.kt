@@ -352,8 +352,16 @@ fun UnifiedPlayerSheetV2(
         onDispose { playerViewModel.setPlayerSliderVisible(false) }
     }
 
+    val pendingImmediateFullPlayer by playerViewModel.pendingImmediateFullPlayer.collectAsStateWithLifecycle()
     var previousSheetState by remember { mutableStateOf(currentSheetContentState) }
-    LaunchedEffect(showPlayerContentArea, currentSheetContentState) {
+    LaunchedEffect(showPlayerContentArea, currentSheetContentState, pendingImmediateFullPlayer) {
+        if (pendingImmediateFullPlayer) {
+            if (playerContentExpansionFraction.value < 1f) {
+                sheetMotionController.snapToFraction(1f)
+            }
+            previousSheetState = currentSheetContentState
+            return@LaunchedEffect
+        }
         val isExpanded = showPlayerContentArea && currentSheetContentState == PlayerSheetState.EXPANDED
         previousSheetState = currentSheetContentState
         sheetMotionController.animateTo(isExpanded)

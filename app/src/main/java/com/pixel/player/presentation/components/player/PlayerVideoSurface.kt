@@ -279,6 +279,7 @@ internal fun FullscreenVideoDialog(
     onOpenAudioOutput: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
     onSwitchToCompactView: () -> Unit,
+    onPrepareBackToLibrary: () -> Unit,
     onBackToLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -334,18 +335,28 @@ internal fun FullscreenVideoDialog(
             label = "fullscreenVideoScale"
         )
 
-        fun animateExit(action: () -> Unit) {
+        fun animateExit(
+            beforeAnimation: (() -> Unit)? = null,
+            action: () -> Unit
+        ) {
             if (isDismissing) return
             isDismissing = true
-            isPresented = false
+            // When returning to the library, start collapsing the underlying player sheet first
+            // so the fullscreen video fades directly onto the Videos Library + bottom mini-player
+            // instead of flashing the expanded audio/card player behind it.
+            beforeAnimation?.invoke()
             scope.launch {
-                delay(animationSpeed.scaledDuration(175).toLong().coerceAtLeast(60L))
+                if (beforeAnimation != null) {
+                    delay(animationSpeed.scaledDuration(90).toLong().coerceAtLeast(40L))
+                }
+                isPresented = false
+                delay(animationSpeed.scaledDuration(170).toLong().coerceAtLeast(60L))
                 action()
             }
         }
 
         BackHandler(enabled = !isDismissing) {
-            animateExit(onBackToLibrary)
+            animateExit(beforeAnimation = onPrepareBackToLibrary, action = onBackToLibrary)
         }
 
         DisposableEffect(dialogWindow, view) {
@@ -395,10 +406,14 @@ internal fun FullscreenVideoDialog(
                 onSpeedChange = onSpeedChange,
                 onCurrentSongSpeedOnlyChange = onCurrentSongSpeedOnlyChange,
                 onOpenAudioOutput = onOpenAudioOutput,
-                onEnterBackgroundAudio = { animateExit(onEnterBackgroundAudio) },
+                onEnterBackgroundAudio = {
+                    animateExit(beforeAnimation = onPrepareBackToLibrary, action = onEnterBackgroundAudio)
+                },
                 onToggleOrientation = { forceLandscape = !forceLandscape },
-                onSwitchToCompactView = { animateExit(onSwitchToCompactView) },
-                onBackToLibrary = { animateExit(onBackToLibrary) },
+                onSwitchToCompactView = { animateExit(action = onSwitchToCompactView) },
+                onBackToLibrary = {
+                    animateExit(beforeAnimation = onPrepareBackToLibrary, action = onBackToLibrary)
+                },
             )
         }
     }

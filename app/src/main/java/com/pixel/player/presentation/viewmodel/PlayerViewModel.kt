@@ -492,6 +492,14 @@ class PlayerViewModel @Inject constructor(
 
     private val _sheetState = MutableStateFlow(PlayerSheetState.COLLAPSED)
     val sheetState: StateFlow<PlayerSheetState> = _sheetState.asStateFlow()
+
+    /**
+     * True while an immediate full-player launch (from Xiaomi HyperIsland or the media
+     * notification) is hydrating the current song so the sheet stays pinned at 1f and never
+     * flashes the collapsed mini-player first.
+     */
+    private val _pendingImmediateFullPlayer = MutableStateFlow(false)
+    val pendingImmediateFullPlayer: StateFlow<Boolean> = _pendingImmediateFullPlayer.asStateFlow()
     private val _bottomBarHeight = MutableStateFlow(0)
     val bottomBarHeight: StateFlow<Int> = _bottomBarHeight.asStateFlow()
     private val _isQueueSheetVisible = MutableStateFlow(false)
@@ -2762,6 +2770,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Closes the full player, and keeps one that is still waiting for its song from opening. */
     fun collapsePlayerSheet() {
+        _pendingImmediateFullPlayer.value = false
         _sheetState.value = PlayerSheetState.COLLAPSED
         cancelFullPlayerRequest()
     }
@@ -3776,6 +3785,11 @@ class PlayerViewModel @Inject constructor(
      */
     fun openFullPlayerImmediately() {
         fullPlayerRequest?.cancel()
+        _pendingImmediateFullPlayer.value = true
+        _sheetState.value = PlayerSheetState.EXPANDED
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playerContentExpansionFraction.snapTo(1f)
+        }
         connectToSession()
         val activePlayer = mediaController?.takeIf { it.isConnected }
             ?: dualPlayerEngine.masterPlayerOrNull?.let { dualPlayerEngine.presentedPlayer }
@@ -3796,23 +3810,39 @@ class PlayerViewModel @Inject constructor(
                 playbackStateHolder.ensureProgressUpdatesRunning()
             }
         }
-        if (playbackStateHolder.stablePlayerState.value.currentSong != null) {
+        val currentSongNow = playbackStateHolder.stablePlayerState.value.currentSong
+        val isVideoNow = VideoPlaybackBridge.hasVideo.value ||
+            currentSongNow?.id?.startsWith("video:") == true ||
+            currentSongNow?.mimeType?.startsWith("video/", ignoreCase = true) == true
+        if (isVideoNow) {
+            VideoPlaybackBridge.requestOpenFullscreen()
+        }
+        if (currentSongNow != null) {
             playbackStateHolder.syncPositionImmediately()
             _sheetState.value = PlayerSheetState.EXPANDED
             viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 playerContentExpansionFraction.snapTo(1f)
             }
+            _pendingImmediateFullPlayer.value = false
         } else {
             fullPlayerRequest = viewModelScope.launch {
-                stablePlayerState.first { it.currentSong != null }
+                val hydratedSong = stablePlayerState.first { it.currentSong != null }.currentSong
+                if (VideoPlaybackBridge.hasVideo.value ||
+                    hydratedSong?.id?.startsWith("video:") == true ||
+                    hydratedSong?.mimeType?.startsWith("video/", ignoreCase = true) == true
+                ) {
+                    VideoPlaybackBridge.requestOpenFullscreen()
+                }
                 playbackStateHolder.syncPositionImmediately()
                 _sheetState.value = PlayerSheetState.EXPANDED
                 playerContentExpansionFraction.snapTo(1f)
+                _pendingImmediateFullPlayer.value = false
             }
         }
     }
 
     fun cancelFullPlayerRequest() {
+        _pendingImmediateFullPlayer.value = false
         val request = fullPlayerRequest ?: return
         request.cancel()
         fullPlayerRequest = null

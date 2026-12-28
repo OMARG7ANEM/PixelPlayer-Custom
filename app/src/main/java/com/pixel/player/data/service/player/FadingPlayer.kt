@@ -1,6 +1,7 @@
 package com.pixel.player.data.service.player
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -90,6 +91,28 @@ class FadingPlayer(
     }
 
     private val isFadingToPause: Boolean get() = fade?.toPause == true
+
+    /**
+     * Video playback must pause and resume on the exact tapped frame: a 200 ms audio ramp that
+     * keeps advancing video frames and then seeks back causes a visible frame jump/stutter.
+     */
+    private fun isPlayingVideoTrack(): Boolean {
+        val tracks: androidx.media3.common.Tracks? = innerPlayer.currentTracks
+        val groups = tracks?.groups
+        if (groups != null) {
+            for (i in 0 until groups.size) {
+                val group = groups[i]
+                if (group.type == C.TRACK_TYPE_VIDEO && group.length > 0 && group.isSupported) {
+                    return true
+                }
+            }
+        }
+        val mediaItem = innerPlayer.currentMediaItem
+        val mediaId = mediaItem?.mediaId
+        val mimeType = mediaItem?.localConfiguration?.mimeType
+        return mediaId?.startsWith("video:") == true ||
+            mimeType?.startsWith("video/", ignoreCase = true) == true
+    }
 
     override fun getPlayWhenReady(): Boolean = !isFadingToPause && super.getPlayWhenReady()
 
@@ -202,7 +225,7 @@ class FadingPlayer(
             return
         }
         onPlayRequested()
-        val fadeDurationMs = fadeDurationMsProvider().coerceAtLeast(0)
+        val fadeDurationMs = if (isPlayingVideoTrack()) 0 else fadeDurationMsProvider().coerceAtLeast(0)
         val settledVolume = volume
         fadeJob?.cancel()
         if (innerPlayer.isPlaying || fadeDurationMs == 0) {
@@ -234,7 +257,7 @@ class FadingPlayer(
 
     override fun pause() {
         onPauseOrStopRequested()
-        val fadeDurationMs = fadeDurationMsProvider().coerceAtLeast(0)
+        val fadeDurationMs = if (isPlayingVideoTrack()) 0 else fadeDurationMsProvider().coerceAtLeast(0)
         val settledVolume = volume
         fadeJob?.cancel()
         if (!innerPlayer.isPlaying || fadeDurationMs == 0) {

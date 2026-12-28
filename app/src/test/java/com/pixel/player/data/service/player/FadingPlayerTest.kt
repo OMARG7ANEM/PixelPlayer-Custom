@@ -508,4 +508,25 @@ class FadingPlayerTest {
             assertTrue(state.stopped)
             assertEquals(0.4f, state.volume)
         }
+
+    @Test
+    fun `video playback pauses and resumes immediately without fading or seeking back`() =
+        runTest(dispatcher) {
+            val state = InnerState(volume = 1f, isPlaying = true, positionMs = 12_500L, seekable = true)
+            val inner = innerPlayer(state)
+            val videoItem = androidx.media3.common.MediaItem.Builder().setMediaId("video:42").build()
+            every { inner.currentMediaItem } returns videoItem
+            val player = FadingPlayer(inner, TestScope(dispatcher))
+
+            player.pause()
+            // Must pause synchronously on the exact frame with zero volume fade and zero seek-back.
+            assertFalse(state.isPlaying)
+            assertEquals(1f, state.volume)
+            assertEquals(12_500L, state.positionMs)
+            verify(exactly = 0) { inner.seekTo(any<Int>(), any<Long>()) }
+
+            player.play()
+            assertEquals(1f, state.volume)
+            verify(exactly = 1) { inner.play() }
+        }
 }

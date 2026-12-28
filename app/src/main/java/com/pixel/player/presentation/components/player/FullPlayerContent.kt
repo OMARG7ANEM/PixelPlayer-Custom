@@ -313,9 +313,6 @@ fun FullPlayerContent(
     var showAudioInfoSheet by rememberSaveable { mutableStateOf(false) }
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
     var showStandbyVisualizer by rememberSaveable { mutableStateOf(false) }
-    var showFullscreenVideo by rememberSaveable { mutableStateOf(false) }
-    var lastAutoFullscreenVideoId by rememberSaveable { mutableStateOf<String?>(null) }
-    var handledFullscreenNonce by rememberSaveable { mutableLongStateOf(0L) }
     val hasActiveVideo by VideoPlaybackBridge.hasVideo.collectAsStateWithLifecycle()
     val videoAspectRatio by VideoPlaybackBridge.videoAspectRatio.collectAsStateWithLifecycle()
     val videoResolutionLabel by VideoPlaybackBridge.videoResolutionLabel.collectAsStateWithLifecycle()
@@ -325,21 +322,32 @@ fun FullPlayerContent(
     val isCurrentVideo = hasActiveVideo ||
         song.mimeType?.startsWith("video/", ignoreCase = true) == true ||
         song.id.startsWith("video:")
+    var preferCompactVideoCard by rememberSaveable { mutableStateOf(false) }
+    var showFullscreenVideo by rememberSaveable {
+        mutableStateOf(
+            isCurrentVideo &&
+                !preferCompactVideoCard &&
+                currentSheetState == PlayerSheetState.EXPANDED
+        )
+    }
+    var handledFullscreenNonce by rememberSaveable { mutableLongStateOf(0L) }
     val skipBackSeconds by playerViewModel.skipBackSeconds.collectAsStateWithLifecycle()
     val skipForwardSeconds by playerViewModel.skipForwardSeconds.collectAsStateWithLifecycle()
 
-    // Videos open straight into Fullscreen Mode on tap (even when re-tapping the same video)
-    // and when first switching to a new video while expanded.
-    LaunchedEffect(song.id, isCurrentVideo, currentSheetState, openFullscreenNonce) {
+    // Videos always default to Fullscreen Mode when launched from the library or reopened from the
+    // bottom mini-player bar. The compact embedded player card is only shown when the user explicitly
+    // taps the Full <-> Compact view switch button.
+    LaunchedEffect(song.id, isCurrentVideo, currentSheetState, openFullscreenNonce, preferCompactVideoCard) {
         if (!isCurrentVideo) {
-            lastAutoFullscreenVideoId = null
+            preferCompactVideoCard = false
             showFullscreenVideo = false
+        } else if (currentSheetState == PlayerSheetState.COLLAPSED) {
+            preferCompactVideoCard = false
         } else if (openFullscreenNonce > handledFullscreenNonce) {
             handledFullscreenNonce = openFullscreenNonce
-            lastAutoFullscreenVideoId = song.id
+            preferCompactVideoCard = false
             showFullscreenVideo = true
-        } else if (currentSheetState == PlayerSheetState.EXPANDED && lastAutoFullscreenVideoId != song.id) {
-            lastAutoFullscreenVideoId = song.id
+        } else if (currentSheetState == PlayerSheetState.EXPANDED && !preferCompactVideoCard) {
             showFullscreenVideo = true
         }
     }
@@ -729,7 +737,10 @@ fun FullPlayerContent(
                         .coerceIn(0L, totalDurationProvider().coerceAtLeast(0L))
                     onSeek(target)
                 },
-                onOpenFullscreen = { showFullscreenVideo = true },
+                onOpenFullscreen = {
+                    preferCompactVideoCard = false
+                    showFullscreenVideo = true
+                },
                 modifier = modifier
             )
         } else {
@@ -1311,11 +1322,20 @@ fun FullPlayerContent(
             },
             onOpenAudioOutput = { showAudioOutputSheet = true },
             onEnterBackgroundAudio = {
+                preferCompactVideoCard = false
                 showFullscreenVideo = false
                 onCollapse()
             },
-            onSwitchToCompactView = { showFullscreenVideo = false },
+            onSwitchToCompactView = {
+                preferCompactVideoCard = true
+                showFullscreenVideo = false
+            },
+            onPrepareBackToLibrary = {
+                preferCompactVideoCard = false
+                onCollapse()
+            },
             onBackToLibrary = {
+                preferCompactVideoCard = false
                 showFullscreenVideo = false
                 onCollapse()
             },
