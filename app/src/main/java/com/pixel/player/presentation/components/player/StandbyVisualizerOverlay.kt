@@ -326,10 +326,11 @@ private fun StandbyVisualizerContent(
                     end = safeHorizontal,
                 )
         ) {
-            val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+            val stageMaxWidth = maxWidth
+            val isLandscape = stageMaxWidth > maxHeight && stageMaxWidth >= 520.dp
             val isCompactHeight = maxHeight < 460.dp
             val density = LocalDensity.current
-            val maxOffsetXPx = with(density) { (maxWidth * 0.42f).toPx() }
+            val maxOffsetXPx = with(density) { (stageMaxWidth * 0.42f).toPx() }
             val maxOffsetYPx = with(density) { (maxHeight * 0.38f).toPx() }
 
             // Movable & resizable stage container
@@ -568,7 +569,7 @@ private fun StandbyVisualizerContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (maxWidth >= 460.dp) {
+                        if (stageMaxWidth >= 460.dp) {
                             Text(
                                 text = stringResource(R.string.visualizer_adjust_hint),
                                 style = MaterialTheme.typography.labelMedium,
