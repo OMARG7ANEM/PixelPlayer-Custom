@@ -71,11 +71,11 @@ private const val GlyphSettledScale = 0.6f
 private const val ContainerToGlyph = 1.85f
 private const val HaloToContainer = 1.24f
 
-private const val SystemSplashWaitTimeoutMs = 700L
-private const val NoteBeatDelayMs = 170L
-private const val EmblemBeatDelayMs = 500L
-private const val RevealDelayMs = 700L
-private const val RevealDurationMs = 480
+private const val SystemSplashWaitTimeoutMs = 350L
+private const val NoteBeatDelayMs = 110L
+private const val EmblemBeatDelayMs = 310L
+private const val RevealDelayMs = 440L
+private const val RevealDurationMs = 340
 
 /** Frames the app is drawn for under the splash, which loads its shaders and first covers. */
 private const val AppWarmUpFrames = 3

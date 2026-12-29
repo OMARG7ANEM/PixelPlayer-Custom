@@ -96,6 +96,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -183,6 +184,7 @@ import com.pixel.player.ui.theme.LocalUseSmoothCorners
 import com.pixel.player.utils.CrashHandler
 import com.pixel.player.utils.InterfaceScale
 import com.pixel.player.utils.LogUtils
+import com.pixel.player.utils.StartupLaunchCache
 import com.pixel.player.utils.PhoneOrientationPolicy
 import com.pixel.player.utils.audioReadPermission
 import com.pixel.player.utils.shouldKeepScreenAwake
@@ -287,7 +289,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         LogUtils.d(this, "onCreate")
+        // Synchronously restore the user's exact last theme/setup/background before splash &
+        // ViewModel creation so cold launches from Home, Recents, or HyperIsland never flash white.
+        val cachedWindowBgArgb = StartupLaunchCache.hydrateForLaunch(this)
+        isThemeKnown = MainViewModel.cachedAppTheme != null
         val splashScreen = installSplashScreen()
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(cachedWindowBgArgb))
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -393,6 +400,23 @@ class MainActivity : ComponentActivity() {
                     }
                     .start()
             }
+        } else {
+            // Dissolve the system splash smoothly on warm Home launches, Recents recreations, and
+            // Xiaomi HyperIsland launches instead of hard-cutting to the first Compose frame.
+            val exitDurationMs = if (isOpenPlayerLaunch) 90L else 120L
+            splashScreen.setOnExitAnimationListener { provider ->
+                undoSplashSystemBars()
+                provider.view.animate()
+                    .alpha(0f)
+                    .setDuration(exitDurationMs)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction {
+                        provider.remove()
+                        undoSplashSystemBars()
+                        splashState.systemSplashGone = true
+                    }
+                    .start()
+            }
         }
         val shouldBenchmarkRebuildDatabase = intent.requestsBenchmarkRebuild()
         Timber.tag("PixelPlayerBenchmark").i(
@@ -468,6 +492,19 @@ class MainActivity : ComponentActivity() {
                 useSystemFont = appTheme.interfaceAppearance.useSystemFont,
                 animationSpeed = animationSpeed
             ) {
+                val activeWindowBgArgb = MaterialTheme.colorScheme.background.toArgb()
+                LaunchedEffect(loadedTheme, activeWindowBgArgb, isSetupComplete, animationSpeed) {
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(activeWindowBgArgb))
+                    if (loadedTheme != null) {
+                        StartupLaunchCache.saveSnapshot(
+                            context = this@MainActivity,
+                            theme = appTheme,
+                            windowBgArgb = activeWindowBgArgb,
+                            setupComplete = isSetupComplete,
+                            animationSpeed = animationSpeed,
+                        )
+                    }
+                }
                 CompositionLocalProvider(LocalPowerSaveMode provides isPowerSaveMode) {
                 var showAnimatedSplash by remember { mutableStateOf(playAnimatedSplash) }
                 var openedFromSetup by remember { mutableStateOf(false) }
@@ -475,10 +512,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // The window behind follows the system theme, which can differ from the app's.
-                        .background(
-                            if (loadedTheme == null) Color.Transparent else MaterialTheme.colorScheme.background
-                        )
+                        .background(MaterialTheme.colorScheme.background)
                 ) {
                     Surface(
                         modifier = Modifier

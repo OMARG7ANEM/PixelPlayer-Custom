@@ -39,6 +39,8 @@ object InterfaceScale {
         return true
     }
 
+    internal fun currentScalePercent(context: Context): Int = scalePercent(context)
+
     private fun scalePercent(context: Context): Int =
         flags(context).getInt(KEY_SCALE_PERCENT, InterfaceAppearance.DEFAULT_SCALE)
 
