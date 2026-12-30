@@ -252,8 +252,9 @@ internal fun VinylStandbyStage(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val center = Offset(size.width / 2f, size.height / 2f)
+            val minDim = minOf(size.width, size.height).coerceAtLeast(1).toFloat()
             val distFromCenter = hypot(down.position.x - center.x, down.position.y - center.y)
-            val maxHitRadius = size.minDimension * 0.56f
+            val maxHitRadius = minDim * 0.56f
             if (distFromCenter > maxHitRadius) return@awaitEachGesture
 
             var lastAngle = atan2(down.position.y - center.y, down.position.x - center.x)
@@ -280,10 +281,10 @@ internal fun VinylStandbyStage(
                         val distNow = hypot(change.position.x - center.x, change.position.y - center.y)
                         // Use true angular turntable rotation on the disc, falling back smoothly to
                         // vertical swipe if the finger passes right through the spindle center.
-                        val effectiveDeg = if (distNow > size.minDimension * 0.08f) {
+                        val effectiveDeg = if (distNow > minDim * 0.08f) {
                             (dRad * 180f / PI.toFloat()).coerceIn(-45f, 45f)
                         } else {
-                            (delta.y / size.minDimension.coerceAtLeast(1) * 140f).coerceIn(-45f, 45f)
+                            (delta.y / minDim * 140f).coerceIn(-45f, 45f)
                         }
 
                         if (abs(effectiveDeg) > 0.15f) {
