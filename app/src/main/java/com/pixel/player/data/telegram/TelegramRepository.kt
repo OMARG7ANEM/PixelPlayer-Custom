@@ -115,11 +115,13 @@ class TelegramRepository @Inject constructor(
         if (!awaitReady(15_000L)) return@withContext emptyList()
         runCatching {
             val chats = clientManager.sendRequest<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), limit))
-            chats.chatIds.mapNotNull { id ->
-                runCatching {
-                    val chat = clientManager.sendRequest<TdApi.Chat>(TdApi.GetChat(id))
-                    TelegramChatSummary(chatId = chat.id, title = chat.title.ifBlank { "Chat $id" })
-                }.getOrNull()
+            buildList(chats.chatIds.size) {
+                for (id in chats.chatIds) {
+                    runCatching {
+                        val chat = clientManager.sendRequest<TdApi.Chat>(TdApi.GetChat(id))
+                        TelegramChatSummary(chatId = chat.id, title = chat.title.ifBlank { "Chat $id" })
+                    }.getOrNull()?.let(::add)
+                }
             }
         }.getOrElse {
             Timber.w(it, "TelegramRepository: Failed to load chats")
