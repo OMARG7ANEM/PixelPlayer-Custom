@@ -18,6 +18,13 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val localProperties = Properties().apply {
+    val propFile = rootProject.file("local.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 val releaseSigningStoreFile = rootProject.file(
     keystoreProperties.getProperty("storeFile") ?: "vz-pixelplay.jks"
 )
@@ -84,6 +91,12 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Compress native .so libraries (TDLib, FFmpeg, TagLib, NEON DSP) inside the APK so
+            // download size stays compact (~22-26 MB smaller) while remaining fully compatible with
+            // Android 11-16 and Xiaomi Pad 8 / HyperOS 3.
+            useLegacyPackaging = true
+        }
         resources {
             excludes += listOf(
                 "META-INF/INDEX.LIST",
@@ -91,7 +104,16 @@ android {
                 "/META-INF/io.netty.versions.properties",
                 "META-INF/CONTRIBUTORS.md",
                 "META-INF/NOTICE.txt",
-                "META-INF/NOTICE.md"
+                "META-INF/NOTICE.md",
+                "META-INF/*.version",
+                "META-INF/com.android.tools/**",
+                "META-INF/proguard/**",
+                "META-INF/maven/**",
+                "META-INF/CHANGES",
+                "META-INF/README.md",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "**/*.proto"
             )
             pickFirsts += listOf(
                 "META-INF/LICENSE.md",
@@ -106,6 +128,19 @@ android {
         targetSdk = 37
         versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toInt() ?: 1
         versionName = (project.findProperty("APP_VERSION_NAME") as? String) ?: "1.0.0"
+
+        val telegramApiId = providers.gradleProperty("TELEGRAM_API_ID").orNull
+            ?: localProperties.getProperty("TELEGRAM_API_ID")?.takeIf { it.isNotBlank() }
+            ?: "2040"
+        val telegramApiHash = providers.gradleProperty("TELEGRAM_API_HASH").orNull
+            ?: localProperties.getProperty("TELEGRAM_API_HASH")?.takeIf { it.isNotBlank() }
+            ?: "b18441a1ff607e10a989891a5462e627"
+        val gdriveClientId = providers.gradleProperty("GDRIVE_CLIENT_ID").orNull
+            ?: localProperties.getProperty("GDRIVE_CLIENT_ID")?.takeIf { it.isNotBlank() }
+            ?: ""
+        buildConfigField("int", "TELEGRAM_API_ID", telegramApiId)
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
+        buildConfigField("String", "GDRIVE_CLIENT_ID", "\"$gdriveClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -386,6 +421,7 @@ dependencies {
     implementation(libs.androidx.glance.material3)
     implementation(libs.kuromoji.core)
     implementation(libs.pinyin4j.core)
+    implementation(libs.tdlib)
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

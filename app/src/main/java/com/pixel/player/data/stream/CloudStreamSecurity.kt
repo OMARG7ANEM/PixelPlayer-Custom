@@ -29,6 +29,7 @@ object CloudStreamSecurity {
 
     private const val MAX_NAVIDROME_SONG_ID_LENGTH = 1024
     private val JELLYFIN_ITEM_ID_REGEX = Regex("^[A-Za-z0-9]{1,100}$")
+    private val GDRIVE_FILE_ID_REGEX = Regex("^[A-Za-z0-9_-]{8,128}$")
     /**
      * Upstream hosts that are never valid stream sources, even when they match the allowlist:
      * loopback (the proxy itself listens there), unspecified addresses, and the cloud
@@ -98,6 +99,10 @@ object CloudStreamSecurity {
             songId.none { it.isISOControl() }
 
     fun validateJellyfinItemId(itemId: String): Boolean = JELLYFIN_ITEM_ID_REGEX.matches(itemId)
+
+    fun validateGDriveFileId(fileId: String): Boolean = GDRIVE_FILE_ID_REGEX.matches(fileId)
+
+    fun validateTelegramFileId(fileId: Int): Boolean = fileId > 0
 
     fun validateRangeHeader(rawHeader: String?): RangeHeaderValidation {
         if (rawHeader.isNullOrBlank()) {

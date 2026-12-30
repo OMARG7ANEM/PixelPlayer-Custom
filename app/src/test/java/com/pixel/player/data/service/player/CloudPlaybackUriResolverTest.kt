@@ -25,6 +25,22 @@ class CloudPlaybackUriResolverTest {
     }
 
     @Test
+    fun `canonical telegram and gdrive extras are recognized as cloud uris`() {
+        assertThat(
+            selectCanonicalCloudPlaybackUri(
+                playerUri = "http://127.0.0.1:54321/telegram/99",
+                originalContentUri = "telegram://-1001234567890/42",
+            )
+        ).isEqualTo("telegram://-1001234567890/42")
+        assertThat(
+            selectCanonicalCloudPlaybackUri(
+                playerUri = "http://127.0.0.1:54321/gdrive/1AbCdEfGhIjKlMnOpQr",
+                originalContentUri = "gdrive://1AbCdEfGhIjKlMnOpQr",
+            )
+        ).isEqualTo("gdrive://1AbCdEfGhIjKlMnOpQr")
+    }
+
+    @Test
     fun `local files remain local without a supported cloud extra`() {
         assertThat(
             selectCanonicalCloudPlaybackUri(

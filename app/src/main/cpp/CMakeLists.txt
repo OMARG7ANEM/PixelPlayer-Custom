@@ -9,7 +9,13 @@ target_compile_options(pixelplayer_dsp PRIVATE
     -fno-math-errno
     -fno-trapping-math
     -fvisibility=hidden
+    -ffunction-sections
+    -fdata-sections
 )
 
-# 16 KB page-size alignment for Android 15+ / Android 17 devices.
-target_link_options(pixelplayer_dsp PRIVATE -Wl,-z,max-page-size=16384)
+# 16 KB page-size alignment + dead-code & symbol stripping for compact APK size.
+target_link_options(pixelplayer_dsp PRIVATE
+    -Wl,-z,max-page-size=16384
+    -Wl,--gc-sections
+    -Wl,-s
+)

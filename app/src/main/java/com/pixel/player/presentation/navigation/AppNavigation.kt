@@ -227,6 +227,12 @@ fun AppNavigation(
                             },
                             onOpenJellyfinDashboard = {
                                 navController.navigateSafely(Screen.JellyfinDashboard.route)
+                            },
+                            onOpenTelegramDashboard = {
+                                navController.navigateSafely(Screen.TelegramDashboard.route)
+                            },
+                            onOpenGDriveDashboard = {
+                                navController.navigateSafely(Screen.GDriveDashboard.route)
                             }
                         )
                     }
@@ -671,6 +677,20 @@ fun AppNavigation(
                     com.pixel.player.presentation.jellyfin.dashboard.JellyfinDashboardScreen(
                         onBack = { navController.popBackStackFrom(entry) },
                         onOpenPlaylist = { navController.navigateSafely(Screen.PlaylistDetail.createRoute(it)) }
+                    )
+                }
+            }
+            composable(Screen.TelegramDashboard.route) { entry ->
+                ScreenWrapper(navController = navController, playerViewModel = playerViewModel, animatedVisibilityScope = this, contentMaxWidth = SettingsContentMaxWidth) {
+                    com.pixel.player.presentation.telegram.dashboard.TelegramDashboardScreen(
+                        onBack = { navController.popBackStackFrom(entry) }
+                    )
+                }
+            }
+            composable(Screen.GDriveDashboard.route) { entry ->
+                ScreenWrapper(navController = navController, playerViewModel = playerViewModel, animatedVisibilityScope = this, contentMaxWidth = SettingsContentMaxWidth) {
+                    com.pixel.player.presentation.gdrive.dashboard.GDriveDashboardScreen(
+                        onBack = { navController.popBackStackFrom(entry) }
                     )
                 }
             }

@@ -87,10 +87,12 @@ import com.pixel.player.presentation.components.AppAlertDialog
 import com.pixel.player.presentation.components.LocalNetworkAccessCard
 import com.pixel.player.presentation.components.LocalNetworkPermissionRequest
 import com.pixel.player.presentation.components.MiniPlayerHeight
+import com.pixel.player.presentation.gdrive.auth.GDriveLoginActivity
 import com.pixel.player.presentation.jellyfin.JellyfinDisconnectDialog
 import com.pixel.player.presentation.jellyfin.auth.JellyfinLoginActivity
 import com.pixel.player.presentation.navidrome.NavidromeServerSummary
 import com.pixel.player.presentation.navidrome.auth.NavidromeLoginActivity
+import com.pixel.player.presentation.telegram.auth.TelegramLoginActivity
 import com.pixel.player.presentation.settings.search.ScrollToSettingsHighlight
 import com.pixel.player.presentation.settings.search.settingHighlight
 import com.pixel.player.presentation.utils.rememberLoopingPhase
@@ -114,6 +116,8 @@ fun AccountsScreen(
     highlightKey: String? = null,
     onOpenNavidromeDashboard: () -> Unit = {},
     onOpenJellyfinDashboard: () -> Unit = {},
+    onOpenTelegramDashboard: () -> Unit = {},
+    onOpenGDriveDashboard: () -> Unit = {},
     viewModel: AccountsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -152,6 +156,8 @@ fun AccountsScreen(
                 service = service,
                 onOpenNavidromeDashboard = onOpenNavidromeDashboard,
                 onOpenJellyfinDashboard = onOpenJellyfinDashboard,
+                onOpenTelegramDashboard = onOpenTelegramDashboard,
+                onOpenGDriveDashboard = onOpenGDriveDashboard,
                 preferDashboard = false
             )
         }
@@ -199,6 +205,8 @@ fun AccountsScreen(
                                 service = account.service,
                                 onOpenNavidromeDashboard = onOpenNavidromeDashboard,
                                 onOpenJellyfinDashboard = onOpenJellyfinDashboard,
+                                onOpenTelegramDashboard = onOpenTelegramDashboard,
+                                onOpenGDriveDashboard = onOpenGDriveDashboard,
                                 preferDashboard = true
                             )
                         },
@@ -210,11 +218,13 @@ fun AccountsScreen(
                                 serviceToDisconnect = account.service
                             }
                         },
-                        painter = if (account.service == ExternalServiceAccount.JELLYFIN) {
-                            painterResource(R.drawable.ic_jellyfin)
-                        } else if (account.service == ExternalServiceAccount.NAVIDROME) {
-                            painterResource(R.drawable.ic_navidrome_md3)
-                        } else null,
+                        painter = when (account.service) {
+                            ExternalServiceAccount.TELEGRAM -> painterResource(R.drawable.ic_telegram)
+                            ExternalServiceAccount.GDRIVE -> painterResource(R.drawable.ic_gdrive)
+                            ExternalServiceAccount.JELLYFIN -> painterResource(R.drawable.ic_jellyfin)
+                            ExternalServiceAccount.NAVIDROME -> painterResource(R.drawable.ic_navidrome_md3)
+                            ExternalServiceAccount.LISTENBRAINZ -> null
+                        },
                         extraContent = when (account.service) {
                             ExternalServiceAccount.LISTENBRAINZ -> {
                                 {
@@ -242,6 +252,8 @@ fun AccountsScreen(
                             } else {
                                 null
                             }
+                            ExternalServiceAccount.TELEGRAM,
+                            ExternalServiceAccount.GDRIVE -> null
                         },
                         modifier = Modifier.listenBrainzHighlight(account.service, highlightKey, appCornerShape(28.dp))
                     )
@@ -277,6 +289,38 @@ fun AccountsScreen(
         }
 
         when (val service = serviceToDisconnect) {
+            ExternalServiceAccount.TELEGRAM -> AppAlertDialog(
+                onDismissRequest = { serviceToDisconnect = null },
+                title = { Text(stringResource(R.string.telegram_dashboard_disconnect_title)) },
+                text = { Text(stringResource(R.string.telegram_dashboard_disconnect_body)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        serviceToDisconnect = null
+                        viewModel.logout(service)
+                    }) {
+                        Text(stringResource(R.string.dash_action_disconnect), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { serviceToDisconnect = null }) { Text(stringResource(R.string.cancel)) }
+                }
+            )
+            ExternalServiceAccount.GDRIVE -> AppAlertDialog(
+                onDismissRequest = { serviceToDisconnect = null },
+                title = { Text(stringResource(R.string.gdrive_dashboard_disconnect_title)) },
+                text = { Text(stringResource(R.string.gdrive_dashboard_disconnect_body)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        serviceToDisconnect = null
+                        viewModel.logout(service)
+                    }) {
+                        Text(stringResource(R.string.dash_action_disconnect), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { serviceToDisconnect = null }) { Text(stringResource(R.string.cancel)) }
+                }
+            )
             ExternalServiceAccount.JELLYFIN -> JellyfinDisconnectDialog(
                 onDisconnect = {
                     serviceToDisconnect = null
@@ -619,6 +663,22 @@ private data class ServicePalette(
 @Composable
 private fun servicePalette(service: ExternalServiceAccount): ServicePalette {
     return when (service) {
+        ExternalServiceAccount.TELEGRAM -> ServicePalette(
+            iconContainer = Color(0xFF2AABEE),
+            iconTint = Color.White,
+            statusContainer = Color(0xFFE1F5FE),
+            statusTint = Color(0xFF0277BD),
+            primaryActionContainer = Color(0xFFE3F2FD),
+            primaryActionTint = Color(0xFF0277BD)
+        )
+        ExternalServiceAccount.GDRIVE -> ServicePalette(
+            iconContainer = Color(0xFF34A853),
+            iconTint = Color.White,
+            statusContainer = Color(0xFFE8F5E9),
+            statusTint = Color(0xFF2E7D32),
+            primaryActionContainer = Color(0xFFE8F5E9),
+            primaryActionTint = Color(0xFF2E7D32)
+        )
         ExternalServiceAccount.NAVIDROME -> ServicePalette(
             iconContainer = Color.White,
             iconTint = Color.Unspecified,
@@ -648,7 +708,9 @@ private fun servicePalette(service: ExternalServiceAccount): ServicePalette {
 
 private fun accountIcon(service: ExternalServiceAccount): ImageVector {
     return when (service) {
-        ExternalServiceAccount.NAVIDROME -> Icons.Rounded.CloudQueue
+        ExternalServiceAccount.TELEGRAM,
+        ExternalServiceAccount.GDRIVE,
+        ExternalServiceAccount.NAVIDROME,
         ExternalServiceAccount.JELLYFIN -> Icons.Rounded.CloudQueue
         ExternalServiceAccount.LISTENBRAINZ -> Icons.Rounded.GraphicEq
     }
@@ -698,6 +760,8 @@ private fun ServiceIcon(service: ExternalServiceAccount, tint: Color, modifier: 
 @Composable
 private fun serviceDisplayName(service: ExternalServiceAccount): String {
     return when (service) {
+        ExternalServiceAccount.TELEGRAM -> stringResource(R.string.auth_telegram_title)
+        ExternalServiceAccount.GDRIVE -> stringResource(R.string.auth_gdrive_title)
         ExternalServiceAccount.NAVIDROME -> stringResource(R.string.navidrome_provider_name)
         ExternalServiceAccount.JELLYFIN -> stringResource(R.string.auth_jellyfin_title)
         ExternalServiceAccount.LISTENBRAINZ -> stringResource(R.string.accounts_listenbrainz_title)
@@ -709,9 +773,31 @@ private fun openService(
     service: ExternalServiceAccount,
     onOpenNavidromeDashboard: () -> Unit,
     onOpenJellyfinDashboard: () -> Unit,
+    onOpenTelegramDashboard: () -> Unit,
+    onOpenGDriveDashboard: () -> Unit,
     preferDashboard: Boolean
 ) {
     when (service) {
+        ExternalServiceAccount.TELEGRAM -> {
+            if (preferDashboard) {
+                onOpenTelegramDashboard()
+            } else {
+                safeStartActivity(
+                    context = context,
+                    intent = Intent(context, TelegramLoginActivity::class.java)
+                )
+            }
+        }
+        ExternalServiceAccount.GDRIVE -> {
+            if (preferDashboard) {
+                onOpenGDriveDashboard()
+            } else {
+                safeStartActivity(
+                    context = context,
+                    intent = Intent(context, GDriveLoginActivity::class.java)
+                )
+            }
+        }
         ExternalServiceAccount.NAVIDROME -> {
             if (preferDashboard) {
                 onOpenNavidromeDashboard()
@@ -794,6 +880,16 @@ private fun ConnectServiceButton(
             .listenBrainzHighlight(service, highlightKey, appCornerShape(18.dp))
     ) {
         when (service) {
+            ExternalServiceAccount.TELEGRAM -> Icon(
+                painter = painterResource(R.drawable.ic_telegram),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            ExternalServiceAccount.GDRIVE -> Icon(
+                painter = painterResource(R.drawable.ic_gdrive),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
             ExternalServiceAccount.JELLYFIN -> Icon(
                 painter = painterResource(R.drawable.ic_jellyfin),
                 contentDescription = null,

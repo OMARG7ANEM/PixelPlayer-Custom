@@ -139,6 +139,7 @@ object AppModule {
             PixelPlayerDatabase::class.java,
             "pixelplayer_database"
         )
+            .addMigrations(PixelPlayerDatabase.MIGRATION_1_2)
             .addCallback(PixelPlayerDatabase.createRuntimeArtifactsCallback())
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
 
@@ -211,6 +212,18 @@ object AppModule {
 
     @Singleton
     @Provides
+    fun provideTelegramDao(database: PixelPlayerDatabase): com.pixel.player.data.database.TelegramDao {
+        return database.telegramDao()
+    }
+
+    @Singleton
+    @Provides
+    fun provideGDriveDao(database: PixelPlayerDatabase): com.pixel.player.data.database.GDriveDao {
+        return database.gDriveDao()
+    }
+
+    @Singleton
+    @Provides
     fun provideListenBrainzDao(database: PixelPlayerDatabase): ListenBrainzDao {
         return database.listenBrainzDao()
     }
@@ -240,7 +253,8 @@ object AppModule {
         okHttpClient: dagger.Lazy<OkHttpClient>,
         localArtworkCoilFetcherFactory: com.pixel.player.data.image.LocalArtworkCoilFetcher.Factory,
         navidromeCoilFetcherFactory: com.pixel.player.data.image.NavidromeCoilFetcher.Factory,
-        jellyfinCoilFetcherFactory: com.pixel.player.data.image.JellyfinCoilFetcher.Factory
+        jellyfinCoilFetcherFactory: com.pixel.player.data.image.JellyfinCoilFetcher.Factory,
+        telegramCoilFetcherFactory: com.pixel.player.data.image.TelegramCoilFetcher.Factory
     ): ImageLoader {
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val isLowRamDevice = activityManager?.isLowRamDevice == true
@@ -272,6 +286,7 @@ object AppModule {
                 add(localArtworkCoilFetcherFactory)
                 add(navidromeCoilFetcherFactory)
                 add(jellyfinCoilFetcherFactory)
+                add(telegramCoilFetcherFactory)
             }
             .memoryCache {
                 MemoryCache.Builder(context)

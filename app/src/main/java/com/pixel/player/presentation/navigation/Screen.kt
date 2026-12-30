@@ -125,6 +125,8 @@ sealed class Screen(val route: String) {
             if (highlightKey != null) "navidrome_streaming_settings?highlightKey=$highlightKey" else "navidrome_streaming_settings"
     }
     object JellyfinDashboard : Screen("jellyfin_dashboard")
+    object TelegramDashboard : Screen("telegram_dashboard")
+    object GDriveDashboard : Screen("gdrive_dashboard")
     object CloudDownloads : Screen("cloud_downloads")
     object Updates : Screen("updates")
 

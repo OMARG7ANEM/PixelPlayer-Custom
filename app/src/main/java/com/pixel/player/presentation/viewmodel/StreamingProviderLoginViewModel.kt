@@ -2,8 +2,10 @@ package com.pixel.player.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pixel.player.data.gdrive.GDriveRepository
 import com.pixel.player.data.jellyfin.JellyfinRepository
 import com.pixel.player.data.navidrome.NavidromeAccountsLoader
+import com.pixel.player.data.telegram.TelegramRepository
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -24,6 +26,8 @@ import kotlinx.coroutines.withContext
 class StreamingProviderLoginViewModel @Inject constructor(
     navidromeAccountsLoader: NavidromeAccountsLoader,
     jellyfinRepository: Lazy<JellyfinRepository>,
+    telegramRepository: Lazy<TelegramRepository>,
+    gDriveRepository: Lazy<GDriveRepository>,
 ) : ViewModel() {
     val isNavidromeLoggedIn: StateFlow<Boolean> =
         navidromeAccountsLoader.observe(none = false) { it.hasEnabledAccountFlow }
@@ -32,5 +36,15 @@ class StreamingProviderLoginViewModel @Inject constructor(
     val isJellyfinLoggedIn: StateFlow<Boolean> = flow {
         val repo = withContext(Dispatchers.IO) { jellyfinRepository.get() }
         emitAll(repo.isLoggedInFlow)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    val isTelegramLoggedIn: StateFlow<Boolean> = flow {
+        val repo = withContext(Dispatchers.IO) { telegramRepository.get() }
+        emitAll(repo.isLoggedInFlow)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    val isGDriveLoggedIn: StateFlow<Boolean> = flow {
+        val repo = withContext(Dispatchers.IO) { gDriveRepository.get() }
+        emitAll(repo.isConnectedFlow)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 }

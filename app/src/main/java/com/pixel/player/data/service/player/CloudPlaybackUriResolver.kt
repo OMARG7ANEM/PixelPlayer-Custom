@@ -2,7 +2,7 @@ package com.pixel.player.data.service.player
 
 import java.util.Locale
 
-private val CANONICAL_CLOUD_SCHEMES = setOf("navidrome", "jellyfin")
+private val CANONICAL_CLOUD_SCHEMES = setOf("navidrome", "jellyfin", "telegram", "gdrive")
 
 /**
  * Keeps queue and persisted snapshot URIs independent from process-local proxy ports and from

@@ -580,6 +580,34 @@ interface MusicDao {
     @Query("SELECT COUNT(*) FROM songs WHERE source_type = 6")
     suspend fun getJellyfinSongCount(): Int
 
+    @Query("SELECT id FROM songs WHERE source_type = 1")
+    suspend fun getAllTelegramSongIds(): List<Long>
+
+    @Transaction
+    @Query("SELECT * FROM songs WHERE source_type = 1")
+    suspend fun getAllTelegramSongs(): List<SongEntity>
+
+    @Query("SELECT id FROM songs WHERE source_type = 2")
+    suspend fun getAllGDriveSongIds(): List<Long>
+
+    @Transaction
+    @Query("SELECT * FROM songs WHERE source_type = 2")
+    suspend fun getAllGDriveSongs(): List<SongEntity>
+
+    @Transaction
+    suspend fun clearAllTelegramSongs() {
+        val ids = getAllTelegramSongIds()
+        if (ids.isEmpty()) return
+        deleteSongsAndRelatedData(ids)
+    }
+
+    @Transaction
+    suspend fun clearAllGDriveSongs() {
+        val ids = getAllGDriveSongIds()
+        if (ids.isEmpty()) return
+        deleteSongsAndRelatedData(ids)
+    }
+
     /**
      * Deletes [songIds] for good, with their likes and lyrics, and the custom images of the
      * artists that only these songs had.

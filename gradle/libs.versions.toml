@@ -178,6 +178,9 @@ kuromoji-core = { module = "com.atilika.kuromoji:kuromoji-core", version.ref = "
 
 # Pinyin
 pinyin4j-core = { module = "com.belerweb:pinyin4j", version.ref = "pinyin4j" }
+
+# Telegram TDLib (native MTProto client for Telegram cloud music streaming)
+tdlib = { module = "com.github.tdlibx:td", version = "1.8.56" }
 # Security/Vulnerability fixes (Constraints)
 netty-common = { module = "io.netty:netty-common", version.ref = "netty" }
 netty-handler = { module = "io.netty:netty-handler", version.ref = "netty" }

@@ -77,6 +77,10 @@
     native <methods>;
 }
 
+# TDLib native JNI callbacks construct and read TdApi classes directly from libtdjni.so.
+-keep class org.drinkless.tdlib.** { *; }
+-dontwarn org.drinkless.tdlib.**
+
 # Kuromoji Core on-demand IPADIC tokenizer runtime classes.
 -dontwarn com.atilika.kuromoji.**
 

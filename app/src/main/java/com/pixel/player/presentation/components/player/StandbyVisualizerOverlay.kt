@@ -9,10 +9,16 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -310,8 +316,9 @@ internal fun StandbyVisualizerDialog(
             dismissOnClickOutside = false,
         )
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(dialogWindow) {
+        val view = LocalView.current
+        val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow, view) {
             dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dialogWindow != null) {
                 val attrs = dialogWindow.attributes
@@ -319,7 +326,15 @@ internal fun StandbyVisualizerDialog(
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 dialogWindow.attributes = attrs
             }
+            val insetsController = dialogWindow?.let {
+                WindowCompat.getInsetsController(it, view).apply {
+                    systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
             onDispose {
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
                 dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
@@ -379,9 +394,24 @@ private fun StandbyVisualizerContent(
     var showPlaybackBar by rememberSaveable { mutableStateOf(initialSaved.showPlaybackBar) }
 
     var showChrome by remember { mutableStateOf(true) }
+    var chromeInteractionNonce by remember { mutableIntStateOf(0) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var isAdjustMode by remember { mutableStateOf(false) }
     var adjustTarget by remember { mutableStateOf(StandbyAdjustTarget.LEFT) }
+
+    // Smoothly auto-hide top floating chrome after 5 seconds of inactivity (all modes).
+    LaunchedEffect(showChrome, chromeInteractionNonce, isAdjustMode, showCustomizeSheet) {
+        if (!showChrome || isAdjustMode || showCustomizeSheet) return@LaunchedEffect
+        delay(5_000L)
+        if (!isAdjustMode && !showCustomizeSheet) {
+            showChrome = false
+        }
+    }
+
+    fun bumpChromeTimer() {
+        showChrome = true
+        chromeInteractionNonce++
+    }
 
     // Independent Left/Right (Top/Bottom in portrait) move & resize transforms per orientation.
     var portraitLeft by remember { mutableStateOf(initialSaved.portraitLeft) }
@@ -514,18 +544,19 @@ private fun StandbyVisualizerContent(
     val safeHorizontal = maxOf(
         cutoutPadding.calculateStartPadding(layoutDirection),
         cutoutPadding.calculateEndPadding(layoutDirection),
-        statusPadding.calculateStartPadding(layoutDirection),
-        statusPadding.calculateEndPadding(layoutDirection),
         navPadding.calculateStartPadding(layoutDirection),
         navPadding.calculateEndPadding(layoutDirection),
-    ) + 18.dp
+    ) + 16.dp
     val safeEnd = maxOf(
         cutoutPadding.calculateEndPadding(layoutDirection),
-        statusPadding.calculateEndPadding(layoutDirection),
         navPadding.calculateEndPadding(layoutDirection),
-    ) + 18.dp
-    val safeTop = maxOf(cutoutPadding.calculateTopPadding(), statusPadding.calculateTopPadding()) + 10.dp
-    val safeBottom = maxOf(cutoutPadding.calculateBottomPadding(), navPadding.calculateBottomPadding()) + 14.dp
+    ) + 16.dp
+    // System bars are hidden in immersive mode; respect display cutout cleanly with sleek margin.
+    val safeTop = cutoutPadding.calculateTopPadding() + 8.dp
+    val safeBottom = maxOf(
+        cutoutPadding.calculateBottomPadding(),
+        navPadding.calculateBottomPadding()
+    ) + 10.dp
 
     Box(
         modifier = Modifier
@@ -536,7 +567,11 @@ private fun StandbyVisualizerContent(
                 indication = null,
             ) {
                 if (!isAdjustMode && !showCustomizeSheet) {
-                    showChrome = !showChrome
+                    if (showChrome) {
+                        showChrome = false
+                    } else {
+                        bumpChromeTimer()
+                    }
                 }
             }
     ) {
@@ -687,13 +722,29 @@ private fun StandbyVisualizerContent(
                                 }
                                 applyTransformTo(target, dx, dy, zoom)
                             },
-                            onPlayPause = onPlayPause,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
+                            onPlayPause = {
+                                if (showChrome) chromeInteractionNonce++
+                                onPlayPause()
+                            },
+                            onPrevious = {
+                                if (showChrome) chromeInteractionNonce++
+                                onPrevious()
+                            },
+                            onNext = {
+                                if (showChrome) chromeInteractionNonce++
+                                onNext()
+                            },
                             onSeek = onSeek,
                             onFavoriteToggle = onFavoriteToggle,
-                            safeTopPadding = if (showChrome || isAdjustMode) safeTop + 44.dp else safeTop,
-                            safeBottomPadding = if (isAdjustMode) safeBottom + 56.dp else safeBottom,
+                            onStageTap = {
+                                if (!isAdjustMode && !showCustomizeSheet) {
+                                    if (showChrome) showChrome = false else bumpChromeTimer()
+                                }
+                            },
+                            // Constant top clearance ensures floating top bar floats cleanly ABOVE
+                            // the title with ZERO overlap and ZERO layout jump on 5s auto-hide!
+                            safeTopPadding = safeTop + if (isCompactHeight) 38.dp else 46.dp,
+                            safeBottomPadding = if (isAdjustMode) safeBottom + 52.dp else safeBottom,
                             safeEndPadding = safeEnd,
                         )
                     }
@@ -704,7 +755,7 @@ private fun StandbyVisualizerContent(
                                 .fillMaxSize()
                                 .padding(
                                     top = safeTop,
-                                    bottom = safeBottom,
+                                    bottom = if (isAdjustMode) safeBottom + 48.dp else safeBottom,
                                     start = safeHorizontal,
                                     end = safeHorizontal,
                                 ),
@@ -720,6 +771,7 @@ private fun StandbyVisualizerContent(
                                 isLandscape = isLandscape,
                                 isCompactHeight = isCompactHeight,
                                 isCompactPortrait = isCompactPortrait,
+                                isTablet = isTablet,
                                 isPowerSaveMode = isPowerSaveMode,
                                 progressFraction = progressFractionState.value,
                                 displayedPositionMs = displayedPosState.value,
@@ -729,7 +781,8 @@ private fun StandbyVisualizerContent(
                                 onPrimaryAccent = accentOnPrimary,
                                 primaryText = primaryText,
                                 secondaryText = secondaryText,
-                                showControls = showChrome && !isAdjustMode,
+                                showControls = !isAdjustMode,
+                                controlsProminent = showChrome,
                                 isAdjustMode = isAdjustMode,
                                 adjustTarget = adjustTarget,
                                 leftPaneTransform = activeLeft,
@@ -753,9 +806,18 @@ private fun StandbyVisualizerContent(
                                     }
                                     applyTransformTo(target, dx, dy, zoom)
                                 },
-                                onPlayPause = onPlayPause,
-                                onPrevious = onPrevious,
-                                onNext = onNext,
+                                onPlayPause = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onPlayPause()
+                                },
+                                onPrevious = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onPrevious()
+                                },
+                                onNext = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onNext()
+                                },
                             )
                         }
                     }
@@ -766,7 +828,7 @@ private fun StandbyVisualizerContent(
                                 .fillMaxSize()
                                 .padding(
                                     top = safeTop,
-                                    bottom = safeBottom,
+                                    bottom = if (isAdjustMode) safeBottom + 48.dp else safeBottom,
                                     start = safeHorizontal,
                                     end = safeHorizontal,
                                 ),
@@ -783,6 +845,7 @@ private fun StandbyVisualizerContent(
                                 isLandscape = isLandscape,
                                 isCompactHeight = isCompactHeight,
                                 isCompactPortrait = isCompactPortrait,
+                                isTablet = isTablet,
                                 progressFraction = progressFractionState.value,
                                 displayedPositionMs = displayedPosState.value,
                                 totalDuration = totalDuration,
@@ -790,7 +853,8 @@ private fun StandbyVisualizerContent(
                                 onPrimaryAccent = accentOnPrimary,
                                 primaryText = primaryText,
                                 secondaryText = secondaryText,
-                                showControls = showChrome && !isAdjustMode,
+                                showControls = !isAdjustMode,
+                                controlsProminent = showChrome,
                                 isAdjustMode = isAdjustMode,
                                 adjustTarget = adjustTarget,
                                 leftPaneTransform = activeLeft,
@@ -814,9 +878,18 @@ private fun StandbyVisualizerContent(
                                     }
                                     applyTransformTo(target, dx, dy, zoom)
                                 },
-                                onPlayPause = onPlayPause,
-                                onPrevious = onPrevious,
-                                onNext = onNext,
+                                onPlayPause = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onPlayPause()
+                                },
+                                onPrevious = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onPrevious()
+                                },
+                                onNext = {
+                                    if (showChrome) chromeInteractionNonce++
+                                    onNext()
+                                },
                                 modifier = Modifier.offset(x = shiftX, y = shiftY),
                             )
                         }
@@ -824,17 +897,22 @@ private fun StandbyVisualizerContent(
                 }
             }
 
-            // Clean, Uncrowded Floating Top Bar (safely padded inside cutout & status bar)
+            // Sleek Floating Top Controls — floats cleanly ABOVE content with zero text overlap
+            // and smoothly slides/fades away after 5 seconds of inactivity.
             AnimatedVisibility(
                 visible = showChrome || isAdjustMode,
-                enter = fadeIn(tween(animationSpeed.scaledDuration(180))),
-                exit = fadeOut(tween(animationSpeed.scaledDuration(180))),
+                enter = fadeIn(tween(animationSpeed.scaledDuration(200))) +
+                    slideInVertically(tween(animationSpeed.scaledDuration(220), easing = FastOutSlowInEasing)) { -it / 2 },
+                exit = fadeOut(tween(animationSpeed.scaledDuration(220))) +
+                    slideOutVertically(tween(animationSpeed.scaledDuration(220), easing = FastOutSlowInEasing)) { -it / 2 },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = safeTop, start = safeHorizontal, end = safeHorizontal)
             ) {
                 val compactTopBar = isCompactHeight || isNarrowWidth
-                val topBtnSize = if (compactTopBar) 36.dp else 40.dp
+                val topBtnSize = if (compactTopBar) 32.dp else 38.dp
+                val pillBackdrop = Color(0xFF101319).copy(alpha = 0.72f)
+                val pillBorder = Color.White.copy(alpha = 0.10f)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -843,10 +921,11 @@ private fun StandbyVisualizerContent(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = pillBackdrop,
+                        modifier = Modifier.border(1.dp, pillBorder, CircleShape)
                     ) {
                         Row(
-                            modifier = Modifier.padding(3.dp),
+                            modifier = Modifier.padding(2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -858,7 +937,10 @@ private fun StandbyVisualizerContent(
                                 selectedContainer = primaryAccent,
                                 selectedContent = accentOnPrimary,
                                 unselectedContent = primaryText,
-                                onClick = { mode = StandbySurfaceMode.VISUALIZER }
+                                onClick = {
+                                    mode = StandbySurfaceMode.VISUALIZER
+                                    bumpChromeTimer()
+                                }
                             )
                             ModePillItem(
                                 selected = mode == StandbySurfaceMode.STANDBY,
@@ -868,64 +950,75 @@ private fun StandbyVisualizerContent(
                                 selectedContainer = primaryAccent,
                                 selectedContent = accentOnPrimary,
                                 unselectedContent = primaryText,
-                                onClick = { mode = StandbySurfaceMode.STANDBY }
+                                onClick = {
+                                    mode = StandbySurfaceMode.STANDBY
+                                    bumpChromeTimer()
+                                }
                             )
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBackdrop,
+                        modifier = Modifier.border(1.dp, pillBorder, CircleShape)
                     ) {
-                        IconButton(
-                            onClick = {
-                                isAdjustMode = false
-                                showCustomizeSheet = true
-                            },
-                            modifier = Modifier.size(topBtnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = if (showCustomizeSheet) primaryAccent else Color.White.copy(alpha = 0.12f),
-                                contentColor = if (showCustomizeSheet) accentOnPrimary else primaryText
-                            )
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 3.dp else 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = stringResource(R.string.visualizer_customize_cd),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = {
+                                    isAdjustMode = false
+                                    showCustomizeSheet = true
+                                    bumpChromeTimer()
+                                },
+                                modifier = Modifier.size(topBtnSize),
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = if (showCustomizeSheet) primaryAccent else Color.Transparent,
+                                    contentColor = if (showCustomizeSheet) accentOnPrimary else primaryText
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = stringResource(R.string.visualizer_customize_cd),
+                                    modifier = Modifier.size(if (compactTopBar) 16.dp else 18.dp)
+                                )
+                            }
 
-                        IconButton(
-                            onClick = {
-                                isAdjustMode = !isAdjustMode
-                                if (isAdjustMode) showChrome = true
-                            },
-                            modifier = Modifier.size(topBtnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = if (isAdjustMode) primaryAccent else Color.White.copy(alpha = 0.12f),
-                                contentColor = if (isAdjustMode) accentOnPrimary else primaryText
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenWith,
-                                contentDescription = stringResource(R.string.visualizer_adjust_cd),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = {
+                                    isAdjustMode = !isAdjustMode
+                                    bumpChromeTimer()
+                                },
+                                modifier = Modifier.size(topBtnSize),
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = if (isAdjustMode) primaryAccent else Color.Transparent,
+                                    contentColor = if (isAdjustMode) accentOnPrimary else primaryText
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenWith,
+                                    contentDescription = stringResource(R.string.visualizer_adjust_cd),
+                                    modifier = Modifier.size(if (compactTopBar) 16.dp else 18.dp)
+                                )
+                            }
 
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(topBtnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.12f),
-                                contentColor = primaryText
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(topBtnSize),
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = primaryText
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cd_close),
+                                    modifier = Modifier.size(if (compactTopBar) 16.dp else 18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1537,6 +1630,7 @@ private fun VisualizerStage(
     isLandscape: Boolean,
     isCompactHeight: Boolean,
     isCompactPortrait: Boolean,
+    isTablet: Boolean,
     isPowerSaveMode: Boolean,
     progressFraction: Float,
     displayedPositionMs: Long,
@@ -1547,6 +1641,7 @@ private fun VisualizerStage(
     primaryText: Color,
     secondaryText: Color,
     showControls: Boolean,
+    controlsProminent: Boolean,
     isAdjustMode: Boolean,
     adjustTarget: StandbyAdjustTarget,
     leftPaneTransform: StandbyPaneTransform,
@@ -1615,16 +1710,24 @@ private fun VisualizerStage(
     }
 
     if (isLandscape) {
-        val artSize = if (isCompactHeight) 104.dp else 210.dp
-        val orbSize = if (isCompactHeight) 144.dp else 290.dp
+        val artSize = when {
+            isTablet -> 228.dp
+            isCompactHeight -> 108.dp
+            else -> 184.dp
+        }
+        val orbSize = when {
+            isTablet -> 304.dp
+            isCompactHeight -> 146.dp
+            else -> 252.dp
+        }
         val artCorner = if (style == VisualizerStyle.ORB) artSize / 2 else if (isCompactHeight) 20.dp else 28.dp
 
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (isCompactHeight) 44.dp else 56.dp),
+                .padding(top = if (isCompactHeight) 40.dp else 52.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 20.dp else 32.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isTablet) 36.dp else if (isCompactHeight) 18.dp else 28.dp)
         ) {
             // Independently adjustable LEFT pane: Album art + Info + Controls
             AdjustableStandbyPane(
@@ -1700,10 +1803,11 @@ private fun VisualizerStage(
                             onPrimaryAccent = onPrimaryAccent,
                             secondaryText = secondaryText,
                             showControls = showControls,
+                            controlsProminent = controlsProminent,
                             onPlayPause = onPlayPause,
                             onPrevious = onPrevious,
                             onNext = onNext,
-                            modifier = Modifier.widthIn(max = 360.dp)
+                            modifier = Modifier.widthIn(max = if (isTablet) 400.dp else 340.dp)
                         )
                     }
                 }
@@ -1865,6 +1969,7 @@ private fun VisualizerStage(
                             onPrimaryAccent = onPrimaryAccent,
                             secondaryText = secondaryText,
                             showControls = showControls,
+                            controlsProminent = controlsProminent,
                             onPlayPause = onPlayPause,
                             onPrevious = onPrevious,
                             onNext = onNext,
@@ -2149,6 +2254,7 @@ private fun StandbyClockStage(
     isLandscape: Boolean,
     isCompactHeight: Boolean,
     isCompactPortrait: Boolean,
+    isTablet: Boolean,
     progressFraction: Float,
     displayedPositionMs: Long,
     totalDuration: Long,
@@ -2157,6 +2263,7 @@ private fun StandbyClockStage(
     primaryText: Color,
     secondaryText: Color,
     showControls: Boolean,
+    controlsProminent: Boolean,
     isAdjustMode: Boolean,
     adjustTarget: StandbyAdjustTarget,
     leftPaneTransform: StandbyPaneTransform,
@@ -2175,7 +2282,7 @@ private fun StandbyClockStage(
         Row(
             modifier = modifier
                 .fillMaxSize()
-                .padding(top = if (isCompactHeight) 44.dp else 56.dp),
+                .padding(top = if (isCompactHeight) 40.dp else 52.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -2227,7 +2334,11 @@ private fun StandbyClockStage(
                     verticalArrangement = Arrangement.Center
                 ) {
                     if (showAlbumArt) {
-                        val artSize = if (isCompactHeight) 96.dp else 180.dp
+                        val artSize = when {
+                            isTablet -> 200.dp
+                            isCompactHeight -> 100.dp
+                            else -> 168.dp
+                        }
                         val artCorner = if (isCompactHeight) 20.dp else 28.dp
                         SmartImage(
                             model = song.albumArtUriString,
@@ -2270,10 +2381,11 @@ private fun StandbyClockStage(
                             onPrimaryAccent = onPrimaryAccent,
                             secondaryText = secondaryText,
                             showControls = showControls,
+                            controlsProminent = controlsProminent,
                             onPlayPause = onPlayPause,
                             onPrevious = onPrevious,
                             onNext = onNext,
-                            modifier = Modifier.widthIn(max = 360.dp)
+                            modifier = Modifier.widthIn(max = if (isTablet) 400.dp else 340.dp)
                         )
                     }
                 }
@@ -2389,6 +2501,7 @@ private fun StandbyClockStage(
                             onPrimaryAccent = onPrimaryAccent,
                             secondaryText = secondaryText,
                             showControls = showControls,
+                            controlsProminent = controlsProminent,
                             onPlayPause = onPlayPause,
                             onPrevious = onPrevious,
                             onNext = onNext,
@@ -2412,6 +2525,7 @@ private fun StandbyProgressAndControls(
     onPrimaryAccent: Color,
     secondaryText: Color,
     showControls: Boolean,
+    controlsProminent: Boolean = true,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -2420,14 +2534,24 @@ private fun StandbyProgressAndControls(
     val colorScheme = LocalMaterialTheme.current
     val animationSpeed = LocalAnimationSpeed.current
     var showRemainingTime by rememberSaveable { mutableStateOf(false) }
-    val playSize = if (compact) 48.dp else 64.dp
-    val playIconSize = if (compact) 24.dp else 30.dp
-    val skipSize = if (compact) 38.dp else 50.dp
-    val skipIconSize = if (compact) 19.dp else 24.dp
+    val playSize = if (compact) 46.dp else 62.dp
+    val playIconSize = if (compact) 23.dp else 29.dp
+    val skipSize = if (compact) 36.dp else 48.dp
+    val skipIconSize = if (compact) 18.dp else 23.dp
     val playCorner by animateDpAsState(
         targetValue = if (isPlaying) (if (compact) 14.dp else 18.dp) else (playSize / 2),
         animationSpec = tween(animationSpeed.scaledDuration(200)),
         label = "standbyPlayCorner"
+    )
+    // Smooth alpha fade without height collapse so artwork & clock NEVER jump vertically!
+    val controlsAlpha by animateFloatAsState(
+        targetValue = when {
+            !showControls -> 0f
+            controlsProminent -> 1f
+            else -> 0.62f
+        },
+        animationSpec = tween(animationSpeed.scaledDuration(240)),
+        label = "standbyControlsAlpha"
     )
 
     Column(
@@ -2470,20 +2594,18 @@ private fun StandbyProgressAndControls(
             )
         }
 
-        AnimatedVisibility(
-            visible = showControls,
-            enter = fadeIn(tween(animationSpeed.scaledDuration(180))),
-            exit = fadeOut(tween(animationSpeed.scaledDuration(180))),
-        ) {
+        if (showControls) {
             Row(
-                modifier = Modifier.padding(top = if (compact) 8.dp else 14.dp),
+                modifier = Modifier
+                    .padding(top = if (compact) 8.dp else 14.dp)
+                    .graphicsLayer { alpha = controlsAlpha },
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     onClick = onPrevious,
                     shape = CircleShape,
-                    color = colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                    color = colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
                     modifier = Modifier.size(skipSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -2518,7 +2640,7 @@ private fun StandbyProgressAndControls(
                 Surface(
                     onClick = onNext,
                     shape = CircleShape,
-                    color = colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                    color = colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
                     modifier = Modifier.size(skipSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {

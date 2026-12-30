@@ -23,6 +23,16 @@ sealed interface CloudAccountRef {
         override fun owns(songUri: String): Boolean = songUri.startsWith("jellyfin://")
     }
 
+    /** The connected Telegram account. */
+    data object Telegram : CloudAccountRef {
+        override fun owns(songUri: String): Boolean = songUri.startsWith("telegram://")
+    }
+
+    /** The connected Google Drive account / library. */
+    data object GDrive : CloudAccountRef {
+        override fun owns(songUri: String): Boolean = songUri.startsWith("gdrive://")
+    }
+
     /** @property ownsLegacyUris Whether `navidrome://<songId>` URIs, which name no account, are this account's. */
     data class Navidrome(val accountId: String, val ownsLegacyUris: Boolean) : CloudAccountRef {
         override fun owns(songUri: String): Boolean {

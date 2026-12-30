@@ -3,6 +3,7 @@ package com.pixel.player.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pixel.player.R
+import com.pixel.player.data.gdrive.GDriveRepository
 import com.pixel.player.data.jellyfin.JellyfinRepository
 import com.pixel.player.data.listenbrainz.InvalidServerUrlException
 import com.pixel.player.data.listenbrainz.ListenBrainzEndpoint
@@ -13,10 +14,13 @@ import com.pixel.player.data.navidrome.NavidromeAccounts
 import com.pixel.player.data.network.navidrome.ServerCapabilities
 import com.pixel.player.data.preferences.ListenBrainzPreferencesRepository
 import com.pixel.player.data.stream.LocalNetworkAccess
+import com.pixel.player.data.telegram.TelegramRepository
 import com.pixel.player.utils.UserText
 import com.pixel.player.utils.userText
+import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -32,6 +37,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -39,6 +45,8 @@ import kotlinx.collections.immutable.toImmutableList
 private const val PROFILE_STATS_POLL_MS = 20_000L
 
 enum class ExternalServiceAccount {
+    TELEGRAM,
+    GDRIVE,
     NAVIDROME,
     JELLYFIN,
     LISTENBRAINZ
@@ -103,12 +111,54 @@ data class AccountsUiState(
 class AccountsViewModel @Inject constructor(
     private val navidromeAccounts: NavidromeAccounts,
     private val jellyfinRepository: JellyfinRepository,
+    private val telegramRepositoryProvider: Lazy<TelegramRepository>,
+    private val gDriveRepositoryProvider: Lazy<GDriveRepository>,
     private val listenBrainzRepository: ListenBrainzRepository,
     private val listenBrainzPreferences: ListenBrainzPreferencesRepository,
     private val localNetworkAccess: LocalNetworkAccess
 ) : ViewModel() {
 
     private val loggingOutServices = MutableStateFlow<Set<ExternalServiceAccount>>(emptySet())
+
+    private data class TelegramState(
+        val connected: Boolean = false,
+        val accountLabel: String? = null,
+        val channelCount: Int = 0,
+        val songCount: Int = 0
+    )
+
+    private data class GDriveState(
+        val connected: Boolean = false,
+        val email: String? = null,
+        val folderCount: Int = 0,
+        val songCount: Int = 0
+    )
+
+    private val telegramStateFlow = flow {
+        val repo = withContext(Dispatchers.IO) { telegramRepositoryProvider.get() }
+        emitAll(
+            combine(
+                repo.isLoggedInFlow,
+                repo.observeChannelCount(),
+                repo.observeSongCount()
+            ) { connected, channels, songs ->
+                TelegramState(connected, repo.accountLabel, channels, songs)
+            }
+        )
+    }
+
+    private val gDriveStateFlow = flow {
+        val repo = withContext(Dispatchers.IO) { gDriveRepositoryProvider.get() }
+        emitAll(
+            combine(
+                repo.isConnectedFlow,
+                repo.observeFolderCount(),
+                repo.observeSongCount()
+            ) { connected, folders, songs ->
+                GDriveState(connected, repo.userEmail, folders, songs)
+            }
+        )
+    }
 
     /** The saved Navidrome / Subsonic accounts and their playlists, all servers together. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -195,13 +245,45 @@ class AccountsViewModel @Inject constructor(
     val uiState: StateFlow<AccountsUiState> = combine(
         navidromeStateFlow,
         jellyfinStateFlow,
+        combine(telegramStateFlow, gDriveStateFlow) { tg, gd -> tg to gd },
         listenBrainzStateFlow,
         loggingOutServices
-    ) { navidromeState, jellyfinState, listenBrainz, activeLogouts ->
+    ) { navidromeState, jellyfinState, cloudPair, listenBrainz, activeLogouts ->
         val (navidromeSummaries, navidromePlaylistCount) = navidromeState
+        val (telegramState, gDriveState) = cloudPair
         val navidromeConnected = navidromeSummaries.isNotEmpty()
 
         val connectedAccounts = buildList {
+            if (telegramState.connected) {
+                add(
+                    ExternalAccountUiModel(
+                        service = ExternalServiceAccount.TELEGRAM,
+                        title = "Telegram",
+                        accountLabel = telegramState.accountLabel,
+                        syncedContentLabel = userText(
+                            R.string.telegram_synced_channels_count,
+                            telegramState.channelCount,
+                            telegramState.songCount
+                        ),
+                        isLoggingOut = ExternalServiceAccount.TELEGRAM in activeLogouts
+                    )
+                )
+            }
+            if (gDriveState.connected) {
+                add(
+                    ExternalAccountUiModel(
+                        service = ExternalServiceAccount.GDRIVE,
+                        title = "Google Drive",
+                        accountLabel = gDriveState.email,
+                        syncedContentLabel = userText(
+                            R.string.gdrive_synced_summary,
+                            gDriveState.folderCount,
+                            gDriveState.songCount
+                        ),
+                        isLoggingOut = ExternalServiceAccount.GDRIVE in activeLogouts
+                    )
+                )
+            }
             if (navidromeConnected) {
                 add(
                     ExternalAccountUiModel(
@@ -245,6 +327,8 @@ class AccountsViewModel @Inject constructor(
         }
 
         val disconnectedServices = buildList {
+            if (!telegramState.connected) add(ExternalServiceAccount.TELEGRAM)
+            if (!gDriveState.connected) add(ExternalServiceAccount.GDRIVE)
             if (!navidromeConnected) add(ExternalServiceAccount.NAVIDROME)
             if (!jellyfinState.connected) add(ExternalServiceAccount.JELLYFIN)
             if (listenBrainz == null) add(ExternalServiceAccount.LISTENBRAINZ)
@@ -272,6 +356,8 @@ class AccountsViewModel @Inject constructor(
                 runCatching {
                     when (service) {
                         // Disconnecting the service removes every server.
+                        ExternalServiceAccount.TELEGRAM -> telegramRepositoryProvider.get().logout()
+                        ExternalServiceAccount.GDRIVE -> gDriveRepositoryProvider.get().disconnect()
                         ExternalServiceAccount.NAVIDROME -> navidromeAccounts.removeAll()
                         ExternalServiceAccount.JELLYFIN -> jellyfinRepository.logout()
                         ExternalServiceAccount.LISTENBRAINZ -> listenBrainzRepository.disconnect()

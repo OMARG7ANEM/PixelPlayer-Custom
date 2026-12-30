@@ -32,6 +32,20 @@ class CloudStreamSecurityIdTest {
     }
 
     @Test
+    fun `telegram and gdrive ids are validated strictly`() {
+        assertTrue(CloudStreamSecurity.validateTelegramFileId(1))
+        assertTrue(CloudStreamSecurity.validateTelegramFileId(987654))
+        assertFalse(CloudStreamSecurity.validateTelegramFileId(0))
+        assertFalse(CloudStreamSecurity.validateTelegramFileId(-5))
+
+        assertTrue(CloudStreamSecurity.validateGDriveFileId("1AbCdEfGhIjKlMnOpQr_2-3"))
+        assertFalse(CloudStreamSecurity.validateGDriveFileId(""))
+        assertFalse(CloudStreamSecurity.validateGDriveFileId("short"))
+        assertFalse(CloudStreamSecurity.validateGDriveFileId("../etc/passwd"))
+        assertFalse(CloudStreamSecurity.validateGDriveFileId("invalid/slash12345"))
+    }
+
+    @Test
     fun `private and loopback ipv4 literals are detected`() {
         listOf(
             "10.0.0.1",

@@ -223,6 +223,22 @@
             android:theme="@style/Theme.PixelPlayer"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".presentation.telegram.auth.TelegramLoginActivity"
+            android:exported="false"
+            android:label="@string/auth_telegram_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.PixelPlayer"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".presentation.gdrive.auth.GDriveLoginActivity"
+            android:exported="false"
+            android:label="@string/auth_gdrive_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.PixelPlayer"
+            android:windowSoftInputMode="adjustResize" />
+
 
         <activity
             android:name=".ExternalPlayerActivity"

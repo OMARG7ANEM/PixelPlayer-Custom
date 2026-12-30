@@ -180,7 +180,11 @@ jobs:
 
             "$tools/zipalign" -c -P 16 4 "$out"
             "$tools/aapt2" dump badging "$out" | head -n 4
+            ls -lh "$out"
           done
+
+          echo "=== Top 15 largest entries in arm64-v8a APK ==="
+          unzip -lv "fork-apks/PixelPlayer-${{ steps.version.outputs.name }}-arm64-v8a.apk" | sort -k3 -n -r | head -n 15 || true
 
           gzip -9 -c app/build/outputs/mapping/release/mapping.txt \
             > "fork-apks/PixelPlayer-${{ steps.version.outputs.name }}-mapping.txt.gz"

@@ -28,8 +28,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.pixel.player.R
+import com.pixel.player.presentation.gdrive.auth.GDriveLoginActivity
 import com.pixel.player.presentation.jellyfin.auth.JellyfinLoginActivity
 import com.pixel.player.presentation.navidrome.auth.NavidromeLoginActivity
+import com.pixel.player.presentation.telegram.auth.TelegramLoginActivity
 import com.pixel.player.ui.theme.RoundedSans
 
 /**
@@ -41,6 +43,10 @@ import com.pixel.player.ui.theme.RoundedSans
 @Composable
 fun StreamingProviderSheet(
     onDismissRequest: () -> Unit,
+    isTelegramLoggedIn: Boolean = false,
+    onNavigateToTelegramDashboard: () -> Unit = {},
+    isGDriveLoggedIn: Boolean = false,
+    onNavigateToGDriveDashboard: () -> Unit = {},
     isNavidromeLoggedIn: Boolean = false,
     onNavigateToNavidromeDashboard: () -> Unit = {},
     isJellyfinLoggedIn: Boolean = false,
@@ -80,6 +86,48 @@ fun StreamingProviderSheet(
             Spacer(Modifier.height(18.dp))
 
             SegmentedActionGroup {
+                ProviderRow(
+                    iconPainter = painterResource(R.drawable.ic_telegram),
+                    iconTint = Color(0xFF2AABEE),
+                    title = stringResource(R.string.auth_telegram_title),
+                    subtitle = if (isTelegramLoggedIn) {
+                        connectedLabel
+                    } else {
+                        stringResource(R.string.auth_telegram_subtitle)
+                    },
+                    isConnected = isTelegramLoggedIn,
+                    onClick = {
+                        sheetCloser.close {
+                            if (isTelegramLoggedIn) {
+                                onNavigateToTelegramDashboard()
+                            } else {
+                                context.startActivity(Intent(context, TelegramLoginActivity::class.java))
+                            }
+                        }
+                    }
+                )
+
+                ProviderRow(
+                    iconPainter = painterResource(R.drawable.ic_gdrive),
+                    iconTint = Color(0xFF34A853),
+                    title = stringResource(R.string.auth_gdrive_title),
+                    subtitle = if (isGDriveLoggedIn) {
+                        connectedLabel
+                    } else {
+                        stringResource(R.string.auth_gdrive_subtitle)
+                    },
+                    isConnected = isGDriveLoggedIn,
+                    onClick = {
+                        sheetCloser.close {
+                            if (isGDriveLoggedIn) {
+                                onNavigateToGDriveDashboard()
+                            } else {
+                                context.startActivity(Intent(context, GDriveLoginActivity::class.java))
+                            }
+                        }
+                    }
+                )
+
                 ProviderRow(
                     iconPainter = painterResource(R.drawable.ic_navidrome_md3),
                     iconTint = Color(0xFFE8A54B),

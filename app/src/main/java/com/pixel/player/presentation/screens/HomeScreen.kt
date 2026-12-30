@@ -883,10 +883,20 @@ fun HomeScreen(
     }
     if (showStreamingProviderSheet) {
         val streamingLoginViewModel: StreamingProviderLoginViewModel = hiltViewModel()
+        val isTelegramLoggedIn by streamingLoginViewModel.isTelegramLoggedIn.collectAsStateWithLifecycle()
+        val isGDriveLoggedIn by streamingLoginViewModel.isGDriveLoggedIn.collectAsStateWithLifecycle()
         val isNavidromeLoggedIn by streamingLoginViewModel.isNavidromeLoggedIn.collectAsStateWithLifecycle()
         val isJellyfinLoggedIn by streamingLoginViewModel.isJellyfinLoggedIn.collectAsStateWithLifecycle()
         StreamingProviderSheet(
             onDismissRequest = { showStreamingProviderSheet = false },
+            isTelegramLoggedIn = isTelegramLoggedIn,
+            onNavigateToTelegramDashboard = {
+                navController.navigateSafely(Screen.TelegramDashboard.route)
+            },
+            isGDriveLoggedIn = isGDriveLoggedIn,
+            onNavigateToGDriveDashboard = {
+                navController.navigateSafely(Screen.GDriveDashboard.route)
+            },
             isNavidromeLoggedIn = isNavidromeLoggedIn,
             onNavigateToNavidromeDashboard = {
                 navController.navigateSafely(Screen.NavidromeDashboard.route)

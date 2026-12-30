@@ -537,6 +537,8 @@ class DualPlayerEngine @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val navidromeStreamProxyProvider: dagger.Lazy<NavidromeStreamProxy>,
     private val jellyfinStreamProxyProvider: dagger.Lazy<com.pixel.player.data.jellyfin.JellyfinStreamProxy>,
+    private val telegramStreamProxyProvider: dagger.Lazy<com.pixel.player.data.telegram.TelegramStreamProxy>,
+    private val gDriveStreamProxyProvider: dagger.Lazy<com.pixel.player.data.gdrive.GDriveStreamProxy>,
     private val cloudOfflineRepositoryProvider: dagger.Lazy<CloudOfflineRepository>,
     private val equalizerManager: EqualizerManager,
     private val okHttpClientProvider: dagger.Lazy<OkHttpClient>,
@@ -546,6 +548,12 @@ class DualPlayerEngine @Inject constructor(
 
     @Volatile
     private var jellyfinProxyCreated = false
+
+    @Volatile
+    private var telegramProxyCreated = false
+
+    @Volatile
+    private var gDriveProxyCreated = false
 
     private val navidromeStreamProxy: NavidromeStreamProxy
         get() {
@@ -557,6 +565,18 @@ class DualPlayerEngine @Inject constructor(
         get() {
             jellyfinProxyCreated = true
             return jellyfinStreamProxyProvider.get()
+        }
+
+    private val telegramStreamProxy: com.pixel.player.data.telegram.TelegramStreamProxy
+        get() {
+            telegramProxyCreated = true
+            return telegramStreamProxyProvider.get()
+        }
+
+    private val gDriveStreamProxy: com.pixel.player.data.gdrive.GDriveStreamProxy
+        get() {
+            gDriveProxyCreated = true
+            return gDriveStreamProxyProvider.get()
         }
 
     private val cloudOfflineRepository: CloudOfflineRepository
@@ -582,8 +602,8 @@ class DualPlayerEngine @Inject constructor(
         private const val PRE_RESOLUTION_DELAY_MS = 600L
         private const val BUFFER_ROUNDING_MS = 100L
         private val LOCAL_MEDIA_SCHEMES = setOf("content", "file", "android.resource")
-        private val REMOTE_MEDIA_SCHEMES = setOf("http", "https", "navidrome", "jellyfin")
-        private val CLOUD_PROXY_SCHEMES = setOf("navidrome", "jellyfin")
+        private val REMOTE_MEDIA_SCHEMES = setOf("http", "https", "navidrome", "jellyfin", "telegram", "gdrive")
+        private val CLOUD_PROXY_SCHEMES = setOf("navidrome", "jellyfin", "telegram", "gdrive")
     }
 
     data class TransitionTarget(
@@ -1809,7 +1829,9 @@ class DualPlayerEngine @Inject constructor(
             baseClientProvider = { okHttpClientProvider.get() },
             isAllowedLoopbackUri = { uri ->
                 (navidromeProxyCreated && navidromeStreamProxyProvider.get().isProxyUri(uri)) ||
-                    (jellyfinProxyCreated && jellyfinStreamProxyProvider.get().isProxyUri(uri))
+                    (jellyfinProxyCreated && jellyfinStreamProxyProvider.get().isProxyUri(uri)) ||
+                    (telegramProxyCreated && telegramStreamProxyProvider.get().isProxyUri(uri)) ||
+                    (gDriveProxyCreated && gDriveStreamProxyProvider.get().isProxyUri(uri))
             },
         )
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
@@ -1997,6 +2019,13 @@ class DualPlayerEngine @Inject constructor(
                 jellyfinStreamProxyProvider.get()
                     .takeIf { it.isReady() }
                     ?.resolveJellyfinUri(uriString)
+            } else {
+                null
+            }
+            "gdrive" -> if (gDriveProxyCreated) {
+                gDriveStreamProxyProvider.get()
+                    .takeIf { it.isReady() }
+                    ?.resolveGDriveUri(uriString)
             } else {
                 null
             }
@@ -2322,6 +2351,8 @@ class DualPlayerEngine @Inject constructor(
     private suspend fun resolveCloudStream(uri: Uri): Uri? = when (uri.scheme) {
         "navidrome" -> resolveNavidromeUriAsync(uri.toString())
         "jellyfin" -> resolveJellyfinUriAsync(uri.toString())
+        "telegram" -> resolveTelegramUriAsync(uri.toString())
+        "gdrive" -> resolveGDriveUriAsync(uri.toString())
         else -> null
     }
 
@@ -2334,6 +2365,16 @@ class DualPlayerEngine @Inject constructor(
     private suspend fun resolveJellyfinUriAsync(uriString: String): Uri? = withContext(Dispatchers.IO) {
         if (!jellyfinStreamProxy.ensureReady(5_000L)) return@withContext null
         jellyfinStreamProxy.resolveJellyfinUri(uriString)?.let { Uri.parse(it) }
+    }
+
+    private suspend fun resolveTelegramUriAsync(uriString: String): Uri? = withContext(Dispatchers.IO) {
+        if (!telegramStreamProxy.ensureReady(10_000L)) return@withContext null
+        telegramStreamProxy.resolveTelegramUri(uriString)?.let { Uri.parse(it) }
+    }
+
+    private suspend fun resolveGDriveUriAsync(uriString: String): Uri? = withContext(Dispatchers.IO) {
+        if (!gDriveStreamProxy.ensureReady(5_000L)) return@withContext null
+        gDriveStreamProxy.resolveGDriveUri(uriString)?.let { Uri.parse(it) }
     }
 
     suspend fun resolveMediaItem(mediaItem: MediaItem): MediaItem {
@@ -2747,6 +2788,12 @@ class DualPlayerEngine @Inject constructor(
         }
         if (jellyfinProxyCreated) {
             jellyfinStreamProxyProvider.get().stop()
+        }
+        if (telegramProxyCreated) {
+            telegramStreamProxyProvider.get().stop()
+        }
+        if (gDriveProxyCreated) {
+            gDriveStreamProxyProvider.get().stop()
         }
         decoderFallbackCoordinator.clear()
         isReleased = true

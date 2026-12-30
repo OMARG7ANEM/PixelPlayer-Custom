@@ -20,11 +20,15 @@ import java.util.concurrent.TimeUnit
 /** Integer constants for the `source_type` column — faster than LIKE checks on URI scheme. */
 object SourceType {
     const val LOCAL = 0
+    const val TELEGRAM = 1
+    const val GDRIVE = 2
     const val NAVIDROME = 5
     const val JELLYFIN = 6
 
     /** Derive source type from a content URI string (fallback for migration / conversion). */
     fun fromContentUri(uri: String): Int = when {
+        uri.startsWith("telegram://") -> TELEGRAM
+        uri.startsWith("gdrive://") -> GDRIVE
         uri.startsWith("navidrome://") -> NAVIDROME
         uri.startsWith("jellyfin://") -> JELLYFIN
         else -> LOCAL

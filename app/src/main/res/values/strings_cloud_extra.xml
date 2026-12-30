@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Telegram Cloud Music -->
+    <string name="auth_telegram_title">Telegram</string>
+    <string name="auth_telegram_subtitle">Stream music from your Telegram channels and Saved Messages</string>
+    <string name="telegram_login_phone_hint">Phone number (with country code, e.g. +20…)</string>
+    <string name="telegram_login_code_hint">Verification code from Telegram</string>
+    <string name="telegram_login_password_hint">Two-step verification password</string>
+    <string name="telegram_login_send_code">Send Code</string>
+    <string name="telegram_login_verify">Verify</string>
+    <string name="telegram_login_sign_in">Sign In</string>
+    <string name="telegram_login_connected">Connected to Telegram</string>
+    <string name="telegram_dashboard_title">Telegram Cloud</string>
+    <string name="telegram_dashboard_add_channel">Add Channel or Chat</string>
+    <string name="telegram_dashboard_sync_all">Sync All</string>
+    <string name="telegram_dashboard_search_hint">Search @username or pick from your chats</string>
+    <string name="telegram_dashboard_no_channels">No channels synced yet. Add your music channels or Saved Messages to stream them in your library.</string>
+    <string name="telegram_dashboard_disconnect_title">Disconnect Telegram?</string>
+    <string name="telegram_dashboard_disconnect_body">This logs out of Telegram and removes synced Telegram tracks from your library.</string>
+    <string name="telegram_synced_channels_count">%1$d synced channels · %2$d tracks</string>
+
+    <!-- Google Drive Cloud Music -->
+    <string name="auth_gdrive_title">Google Drive</string>
+    <string name="auth_gdrive_subtitle">Stream audio folders or files straight from Google Drive</string>
+    <string name="gdrive_dashboard_title">Google Drive</string>
+    <string name="gdrive_connect_quick_import">Import from Google Drive App</string>
+    <string name="gdrive_connect_quick_import_desc">1-tap select audio files directly from your Google Drive app — zero setup required.</string>
+    <string name="gdrive_connect_link_title">Add Shared Drive File Link</string>
+    <string name="gdrive_connect_link_hint">Paste Google Drive file link (drive.google.com/file/d/…)</string>
+    <string name="gdrive_connect_link_name_hint">Track title (optional)</string>
+    <string name="gdrive_connect_link_add">Add Link</string>
+    <string name="gdrive_connect_oauth_title">Full Drive Folder Sync (OAuth2)</string>
+    <string name="gdrive_connect_oauth_desc">Sign in with your Google Cloud OAuth Desktop Client ID to browse and auto-sync entire Drive folders.</string>
+    <string name="gdrive_connect_client_id_hint">Google OAuth Client ID (…apps.googleusercontent.com)</string>
+    <string name="gdrive_connect_client_secret_hint">Client Secret (optional for Desktop client)</string>
+    <string name="gdrive_connect_sign_in_google">Sign in with Google</string>
+    <string name="gdrive_browse_folders">Browse Drive Folders</string>
+    <string name="gdrive_create_music_folder">Create PixelPlayer Music Folder</string>
+    <string name="gdrive_use_this_folder">Sync Folder</string>
+    <string name="gdrive_dashboard_disconnect_title">Disconnect Google Drive?</string>
+    <string name="gdrive_dashboard_disconnect_body">This removes your Google Drive credentials and synced Google Drive tracks from your library.</string>
+    <string name="gdrive_synced_summary">%1$d folders · %2$d tracks</string>
+    <string name="gdrive_toast_connected">Connected to Google Drive</string>
+    <string name="gdrive_toast_imported">Imported %1$d tracks from Google Drive</string>
+    <string name="gdrive_toast_link_added">Added Google Drive track</string>
+    <string name="gdrive_invalid_link">Paste a valid Google Drive file link</string>
+</resources>
