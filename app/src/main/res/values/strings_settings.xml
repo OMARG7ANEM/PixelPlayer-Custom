@@ -251,6 +251,8 @@
     <string name="visualizer_customize_title">Customize</string>
     <string name="visualizer_customize_style">Visualizer style</string>
     <string name="visualizer_customize_clock_style">Clock style</string>
+    <string name="visualizer_customize_standby_style">Standby style</string>
+    <string name="standby_clock_vinyl">Vinyl</string>
     <string name="standby_clock_modern">Modern</string>
     <string name="standby_clock_minimal">Minimal</string>
     <string name="standby_clock_stacked">Stacked</string>
@@ -259,6 +261,7 @@
     <string name="visualizer_bg_midnight">Midnight</string>
     <string name="visualizer_bg_charcoal">Charcoal</string>
     <string name="visualizer_bg_album">Album dark</string>
+    <string name="visualizer_bg_vinyl_warm">Vinyl warm</string>
     <string name="visualizer_customize_accent">Accent color</string>
     <string name="visualizer_accent_album">Album</string>
     <string name="visualizer_accent_cyan">Cyan</string>
@@ -268,10 +271,18 @@
     <string name="visualizer_customize_sensitivity">Reactivity</string>
     <string name="visualizer_customize_show_art">Show album artwork</string>
     <string name="visualizer_customize_show_date">Show date</string>
+    <string name="visualizer_customize_show_lyrics">Show synced lyrics</string>
     <string name="visualizer_customize_show_controls">Show progress &amp; controls</string>
     <string name="visualizer_adjust_cd">Move and resize layout</string>
     <string name="visualizer_adjust_hint">Drag to move · Pinch to resize</string>
+    <string name="visualizer_adjust_part_left">Left</string>
+    <string name="visualizer_adjust_part_right">Right</string>
+    <string name="visualizer_adjust_part_top">Top</string>
+    <string name="visualizer_adjust_part_bottom">Bottom</string>
+    <string name="visualizer_adjust_part_both">Both</string>
     <string name="visualizer_adjust_reset">Reset</string>
+    <string name="visualizer_adjust_reset_all">Reset all positions</string>
+    <string name="vinyl_standby_swipe_hint">Swipe disc to seek</string>
     <string name="standby_night_dim_cd">Toggle AMOLED night dim</string>
     <string name="player_cd_open_visualizer_standby">Open visualizer and standby mode</string>
     <string name="library_tab_videos">Videos</string>

@@ -1267,9 +1267,13 @@ fun FullPlayerContent(
             isPlayingProvider = isPlayingProvider,
             currentPositionProvider = currentPositionProvider,
             totalDuration = totalDurationProvider(),
+            lyricsProvider = lyricsProvider,
+            isFavoriteProvider = isFavoriteProvider,
             onPlayPause = onPlayPause,
             onPrevious = onPrevious,
             onNext = onNext,
+            onSeek = onSeek,
+            onFavoriteToggle = onFavoriteToggle,
             onDismiss = { showStandbyVisualizer = false },
         )
     }
