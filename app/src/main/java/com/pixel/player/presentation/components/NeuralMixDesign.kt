@@ -470,7 +470,7 @@ internal fun NeuralMixButton(
     val colors = MaterialTheme.colorScheme
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val compression = animateFloatAsState(if (pressed) .97f else 1f, motion.fastSpatialSpec(), label = "mix_press")
     val illuminated = !secondary && (enabled || busy)
     // Two slow linear loops: the points sway, and the colours drift around the palette. Both are
@@ -514,7 +514,7 @@ internal fun NeuralMixButton(
 @Composable
 internal fun NeuralMixChoice(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val corner by animateDpAsState(if (selected) 16.dp else 28.dp,
         motion.fastSpatialSpec(), label = "mix_choice_shape")
     FilterChip(

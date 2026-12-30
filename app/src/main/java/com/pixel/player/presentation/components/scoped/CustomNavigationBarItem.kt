@@ -79,9 +79,9 @@ fun RowScope.CustomNavigationBarItem(
     )
 
     val iconScaleState = animateFloatAsState(
-        targetValue = if (selected) 1.1f else 1f,
+        targetValue = if (selected) 1.06f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = 0.72f,
             stiffness = animationSpeed.scaledStiffness(Spring.StiffnessMedium)
         ),
         label = "iconScale"
@@ -93,8 +93,6 @@ fun RowScope.CustomNavigationBarItem(
     val iconWidth = 48.dp
     val iconHeight = 24.dp
     val indicatorPadding = 4.dp
-    val indicatorShape = RoundedCornerShape(16.dp)
-    val iconShape = RoundedCornerShape(12.dp)
 
     Column(
         modifier = modifier
@@ -123,17 +121,19 @@ fun RowScope.CustomNavigationBarItem(
         ) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = selected,
-                enter = fadeIn(animationSpec = tween(animationSpeed.scaledDuration(100))) +
+                enter = fadeIn(animationSpec = tween(animationSpeed.scaledDuration(130))) +
                         scaleIn(
+                            initialScale = 0.72f,
                             animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = animationSpeed.scaledStiffness(Spring.StiffnessLow)
+                                dampingRatio = 0.76f,
+                                stiffness = animationSpeed.scaledStiffness(Spring.StiffnessMedium)
                             ),
                         ),
-                exit = fadeOut(animationSpec = tween(animationSpeed.scaledDuration(100))) +
+                exit = fadeOut(animationSpec = tween(animationSpeed.scaledDuration(90))) +
                         scaleOut(
+                            targetScale = 0.78f,
                             animationSpec = tween(
-                                animationSpeed.scaledDuration(100),
+                                animationSpeed.scaledDuration(90),
                                 easing = EaseInQuart
                             )
                         )
@@ -144,7 +144,7 @@ fun RowScope.CustomNavigationBarItem(
                         .padding(horizontal = indicatorPadding)
                         .background(
                             color = indicatorColor,
-                            shape = indicatorShape
+                            shape = NavBarIndicatorShape
                         )
                 )
             }
@@ -153,7 +153,7 @@ fun RowScope.CustomNavigationBarItem(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(iconWidth, iconHeight)
-                    .clip(iconShape)
+                    .clip(NavBarIconShape)
                     .graphicsLayer {
                         val scale = iconScaleState.value
                         scaleX = scale
@@ -178,11 +178,11 @@ fun RowScope.CustomNavigationBarItem(
             visible = showLabel,
             enter = fadeIn(
                 animationSpec = tween(
-                    durationMillis = animationSpeed.scaledDuration(200),
-                    delayMillis = animationSpeed.scaledDuration(50, minMillis = 0)
+                    durationMillis = animationSpeed.scaledDuration(180),
+                    delayMillis = animationSpeed.scaledDuration(40, minMillis = 0)
                 )
             ),
-            exit = fadeOut(animationSpec = tween(animationSpeed.scaledDuration(100)))
+            exit = fadeOut(animationSpec = tween(animationSpeed.scaledDuration(90)))
         ) {
             Spacer(modifier = Modifier.height(4.dp))
             Box(
@@ -202,5 +202,7 @@ fun RowScope.CustomNavigationBarItem(
     }
 }
 
+private val NavBarIndicatorShape = RoundedCornerShape(16.dp)
+private val NavBarIconShape = RoundedCornerShape(12.dp)
 private val EaseOutQuart = CubicBezierEasing(0.25f, 1f, 0.5f, 1f)
 private val EaseInQuart = CubicBezierEasing(0.5f, 0f, 0.75f, 0f)

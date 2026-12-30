@@ -71,17 +71,17 @@ private const val GlyphSettledScale = 0.6f
 private const val ContainerToGlyph = 1.85f
 private const val HaloToContainer = 1.24f
 
-private const val SystemSplashWaitTimeoutMs = 350L
-private const val NoteBeatDelayMs = 110L
-private const val EmblemBeatDelayMs = 310L
-private const val RevealDelayMs = 440L
-private const val RevealDurationMs = 340
+private const val SystemSplashWaitTimeoutMs = 300L
+private const val NoteBeatDelayMs = 170L
+private const val EmblemBeatDelayMs = 500L
+private const val RevealDelayMs = 700L
+private const val RevealDurationMs = 480
 
 /** Frames the app is drawn for under the splash, which loads its shaders and first covers. */
 private const val AppWarmUpFrames = 3
 
 /** The app is drawn again this long before the hole opens, so that late covers load unseen. */
-private const val AppReturnLeadMs = 100L
+private const val AppReturnLeadMs = 120L
 
 /** From here on the hole is a plain circle: the shape left differs from one by less than its edge moves in a frame. */
 private const val CircularHoleProgress = 2.9f

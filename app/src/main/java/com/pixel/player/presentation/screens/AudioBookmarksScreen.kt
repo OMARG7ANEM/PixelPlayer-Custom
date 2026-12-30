@@ -220,7 +220,7 @@ fun AudioBookmarksScreen(
     ) {
         val listState = rememberLazyListState()
         val coroutineScope = rememberCoroutineScope()
-        val motionScheme = remember { MotionScheme.expressive() }
+        val motionScheme = MaterialTheme.motionScheme
         var fabMenuExpanded by rememberSaveable { mutableStateOf(false) }
         val floatingControlsLift = animateDpAsState(
             targetValue = if (isMiniplayerVisible) MiniPlayerHeight else 0.dp,

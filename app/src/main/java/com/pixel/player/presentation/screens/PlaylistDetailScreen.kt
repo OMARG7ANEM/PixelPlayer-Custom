@@ -379,7 +379,7 @@ fun PlaylistDetailScreen(
         state = rememberTopAppBarState(),
         canScroll = { !isSearchVisible }
     )
-    val searchMotion = remember { MotionScheme.expressive() }
+    val searchMotion = MaterialTheme.motionScheme
     val focusManager = LocalFocusManager.current
     val closeSearch: () -> Unit = {
         focusManager.clearFocus()

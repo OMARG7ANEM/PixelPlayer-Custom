@@ -33,6 +33,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +76,7 @@ fun PlayerNavigationRail(
     val latestOnSearchIconDoubleTap by rememberUpdatedState(onSearchIconDoubleTap)
     val latestNavigationEnabled by rememberUpdatedState(currentRoute != null)
     val scope = rememberCoroutineScope()
+    val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
     var lastSearchTapTimestamp by remember { mutableLongStateOf(0L) }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -128,6 +131,7 @@ fun PlayerNavigationRail(
                                 lastSearchTapTimestamp = now
 
                                 if (!isAlreadySelected) {
+                                    latestHapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (!navController.navigateToTopLevelSafely(itemRoute)) {
                                         lastSearchTapTimestamp = 0L
                                         return@click
@@ -147,6 +151,7 @@ fun PlayerNavigationRail(
                                 }
                             } else if (!isAlreadySelected) {
                                 lastSearchTapTimestamp = 0L
+                                latestHapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 navController.navigateToTopLevelSafely(itemRoute)
                             } else {
                                 lastSearchTapTimestamp = 0L

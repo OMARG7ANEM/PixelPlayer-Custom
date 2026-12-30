@@ -124,11 +124,14 @@ fun <Page : Any> BottomFloatingCard(
     modifier: Modifier = Modifier,
     content: @Composable (Page, onBack: () -> Unit, onClose: () -> Unit) -> Unit,
 ) {
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
+    val animationSpeed = com.pixel.player.ui.theme.LocalAnimationSpeed.current
     val spatial = remember(motion) { motion.defaultSpatialSpec<Float>() }
     // The container itself uses the standard scheme's slow spatial spring (damping 0.9): a large
     // surface that overshoots its resting place reads as a jump at the end of the motion.
-    val container = remember { MotionScheme.standard().slowSpatialSpec<Float>() }
+    val container = remember(animationSpeed) {
+        com.pixel.player.ui.theme.standardMotionSchemeFor(animationSpeed).slowSpatialSpec<Float>()
+    }
     val reveal = remember { Animatable(0f) }
     val fade = remember { Animatable(0f) }
     val backProgress = remember { Animatable(0f) }

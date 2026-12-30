@@ -234,7 +234,7 @@ private data class DismissUndoBarSlice(
     val durationMillis: Long = 4000L
 )
 
-private const val SYSTEM_SPLASH_HANDOFF_MS = 150L
+private const val SYSTEM_SPLASH_HANDOFF_MS = 120L
 
 /** Blur radius, in full-res pixels, behind the fully expanded player when expansion blur is on. */
 private const val PlayerExpansionBlurMaxPx = 76f
@@ -246,11 +246,6 @@ private val MiniPlayerExpandedMaxWidth = 520.dp
 @androidx.annotation.OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-
-    private companion object {
-        /** Also true when only playback kept the process alive after the app was closed. */
-        var wasOpenedInThisProcess = false
-    }
 
     private val playerViewModel: PlayerViewModel by viewModels()
     private val mainViewModel: MainViewModel by viewModels()
@@ -289,12 +284,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         LogUtils.d(this, "onCreate")
-        // Synchronously restore the user's exact last theme/setup/background before splash &
+        // Synchronously restore the user's exact last theme/setup/layout before splash &
         // ViewModel creation so cold launches from Home, Recents, or HyperIsland never flash white.
         val cachedWindowBgArgb = StartupLaunchCache.hydrateForLaunch(this)
         isThemeKnown = MainViewModel.cachedAppTheme != null
         val splashScreen = installSplashScreen()
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(cachedWindowBgArgb))
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -347,17 +341,23 @@ class MainActivity : ComponentActivity() {
         val isBenchmarkMode = intent.isBenchmarkLaunch()
         val isOpenPlayerLaunch = intent.isNewRequest(savedInstanceState) && intent.isOpenPlayerRequest()
 
-        // The animated splash plays when the app is opened in a new process, and never when a widget
-        // or an opened file has already started the player, or when the user is on the way to
-        // something, has turned animations off or a benchmark is timing startup.
+        // Play the full silky animated splash on every fresh Home screen launch (both cold starts
+        // and re-opens after swiping away from Recents while MusicService kept the process alive),
+        // and skip it when resuming from Recents, tapping Xiaomi HyperIsland/notifications/widgets,
+        // opening external files, running benchmarks, or when system animations are disabled.
         val playAnimatedSplash = savedInstanceState == null &&
-            !wasOpenedInThisProcess &&
-            !playerViewModel.isPlayerBuilt &&
             !isOpenPlayerLaunch &&
             intent.isPlainLaunch() &&
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
             !isBenchmarkMode &&
             Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-        wasOpenedInThisProcess = true
+        val initialWindowBgArgb = if (playAnimatedSplash) {
+            ContextCompat.getColor(this, R.color.splash_background)
+        } else {
+            cachedWindowBgArgb
+        }
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(initialWindowBgArgb))
+        var systemSplashExitStarted = false
         if (isOpenPlayerLaunch) {
             // Hydrate and snap the full player to 1f BEFORE setContent so tapping Xiaomi
             // HyperIsland or the media notification renders Now Playing on Frame 1 with zero delay.
@@ -385,6 +385,7 @@ class MainActivity : ComponentActivity() {
             // PixelPlayerSplash's first frame is the system splash's last one, so the system view
             // only needs a short fade to cover device-specific icon rendering differences.
             splashScreen.setOnExitAnimationListener { provider ->
+                systemSplashExitStarted = true
                 undoSplashSystemBars()
                 // The app already shows this background underneath. With only the icon left, the
                 // fade needs no layer the size of the screen.
@@ -403,8 +404,9 @@ class MainActivity : ComponentActivity() {
         } else {
             // Dissolve the system splash smoothly on warm Home launches, Recents recreations, and
             // Xiaomi HyperIsland launches instead of hard-cutting to the first Compose frame.
-            val exitDurationMs = if (isOpenPlayerLaunch) 90L else 120L
+            val exitDurationMs = if (isOpenPlayerLaunch) 90L else 110L
             splashScreen.setOnExitAnimationListener { provider ->
+                systemSplashExitStarted = true
                 undoSplashSystemBars()
                 provider.view.animate()
                     .alpha(0f)
@@ -493,8 +495,11 @@ class MainActivity : ComponentActivity() {
                 animationSpeed = animationSpeed
             ) {
                 val activeWindowBgArgb = MaterialTheme.colorScheme.background.toArgb()
-                LaunchedEffect(loadedTheme, activeWindowBgArgb, isSetupComplete, animationSpeed) {
-                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(activeWindowBgArgb))
+                var showAnimatedSplash by remember { mutableStateOf(playAnimatedSplash) }
+                LaunchedEffect(loadedTheme, activeWindowBgArgb, isSetupComplete, animationSpeed, showAnimatedSplash) {
+                    if (!showAnimatedSplash) {
+                        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(activeWindowBgArgb))
+                    }
                     if (loadedTheme != null) {
                         StartupLaunchCache.saveSnapshot(
                             context = this@MainActivity,
@@ -506,7 +511,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 CompositionLocalProvider(LocalPowerSaveMode provides isPowerSaveMode) {
-                var showAnimatedSplash by remember { mutableStateOf(playAnimatedSplash) }
                 var openedFromSetup by remember { mutableStateOf(false) }
 
                 Box(
@@ -594,6 +598,16 @@ class MainActivity : ComponentActivity() {
         doOnFirstDraw {
             (application as? PixelPlayerApplication)?.onFirstFrame()
             playerViewModel.connectToSession()
+            if (playAnimatedSplash && !systemSplashExitStarted) {
+                // Warm launches (when MusicService kept the process alive after swiping away from
+                // Recents) skip Android's cold system splash, so release PixelPlayerSplash right
+                // after the cold-start exit-listener window (~90 ms) instead of stalling 300 ms.
+                window.decorView.postDelayed({
+                    if (!systemSplashExitStarted) {
+                        splashState.systemSplashGone = true
+                    }
+                }, 90L)
+            }
         }
         pendingRoute.restoreFrom(savedInstanceState)
         if (intent.isNewRequest(savedInstanceState)) handleIntent(intent)
@@ -996,6 +1010,16 @@ class MainActivity : ComponentActivity() {
         val navBarStyle by playerViewModel.navBarStyle.collectAsStateWithLifecycle()
         val navBarCompactMode by playerViewModel.navBarCompactMode.collectAsStateWithLifecycle()
         val navBarCornerRadiusRaw by playerViewModel.navBarCornerRadius.collectAsStateWithLifecycle()
+        val libraryNavigationMode by playerViewModel.libraryNavigationMode.collectAsStateWithLifecycle()
+        LaunchedEffect(navBarStyle, navBarCompactMode, navBarCornerRadiusRaw, libraryNavigationMode) {
+            StartupLaunchCache.saveShellLayout(
+                context = this@MainActivity,
+                navBarStyle = navBarStyle,
+                navBarCompactMode = navBarCompactMode,
+                navBarCornerRadius = navBarCornerRadiusRaw,
+                libraryNavigationMode = libraryNavigationMode
+            )
+        }
         val navBarCornerRadius = sanitizeNavBarCornerRadius(navBarCornerRadiusRaw)
         val useSmoothCorners = LocalUseSmoothCorners.current
         val animationSpeed = LocalAnimationSpeed.current

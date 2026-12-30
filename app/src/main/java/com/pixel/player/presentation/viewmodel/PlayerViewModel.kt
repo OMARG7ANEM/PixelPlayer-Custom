@@ -537,13 +537,17 @@ class PlayerViewModel @Inject constructor(
             initialValue = BlurPreferences()
         )
 
-    val navBarCornerRadius: StateFlow<Int> = userPreferencesRepository.navBarCornerRadiusFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DEFAULT_NAV_BAR_CORNER_RADIUS)
+    val navBarCornerRadius: StateFlow<Int> = userPreferencesRepository.navBarCornerRadiusFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        com.pixel.player.utils.StartupLaunchCache.cachedNavBarCornerRadius
+    )
 
     val navBarStyle: StateFlow<String> = userPreferencesRepository.navBarStyleFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = NavBarStyle.DEFAULT
+            initialValue = com.pixel.player.utils.StartupLaunchCache.cachedNavBarStyle
         )
 
     val swipeToQueueAction: StateFlow<SwipeToQueueAction> = userPreferencesRepository.swipeToQueueActionFlow
@@ -605,15 +609,15 @@ class PlayerViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
+            initialValue = com.pixel.player.utils.StartupLaunchCache.cachedNavBarCompactMode
         )
 
-    /** Null until the saved mode has been read. */
+    /** Null until the saved mode has been read once, then cached across launches. */
     val libraryNavigationMode: StateFlow<String?> = userPreferencesRepository.libraryNavigationModeFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = null
+            initialValue = com.pixel.player.utils.StartupLaunchCache.cachedLibraryNavigationMode
         )
 
     val carouselStyle: StateFlow<String> = userPreferencesRepository.carouselStyleFlow

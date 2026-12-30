@@ -23,6 +23,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -137,6 +139,7 @@ private fun PlayerInternalNavigationItemsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         val scope = rememberCoroutineScope()
+        val latestHapticFeedback by rememberUpdatedState(LocalHapticFeedback.current)
         var lastSearchTapTimestamp by remember { mutableStateOf(0L) }
         navItems.forEach { item ->
             val isSelected = currentRoute != null && currentRoute == item.screen.route
@@ -192,6 +195,7 @@ private fun PlayerInternalNavigationItemsRow(
                         lastSearchTapTimestamp = now
 
                         if (!isAlreadySelected) {
+                            latestHapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (!navController.navigateToTopLevelSafely(itemRoute)) {
                                 lastSearchTapTimestamp = 0L
                                 return@click
@@ -211,6 +215,7 @@ private fun PlayerInternalNavigationItemsRow(
                         }
                     } else if (!isAlreadySelected) {
                         lastSearchTapTimestamp = 0L
+                        latestHapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         navController.navigateToTopLevelSafely(itemRoute)
                     } else {
                         lastSearchTapTimestamp = 0L

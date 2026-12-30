@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.res.Configuration
 import com.pixel.player.data.preferences.AnimationSpeed
 import com.pixel.player.data.preferences.AppThemeMode
+import com.pixel.player.data.preferences.DEFAULT_NAV_BAR_CORNER_RADIUS
 import com.pixel.player.data.preferences.FAST_FLAGS_PREFS_NAME
 import com.pixel.player.data.preferences.InterfaceAppearance
+import com.pixel.player.data.preferences.NavBarStyle
 import com.pixel.player.data.preferences.ThemePreset
 import com.pixel.player.presentation.viewmodel.AppTheme
 import com.pixel.player.presentation.viewmodel.MainViewModel
@@ -13,7 +15,9 @@ import com.pixel.player.presentation.viewmodel.MainViewModel
 /**
  * Tiny synchronous startup cache backed by [FAST_FLAGS_PREFS_NAME] so cold launches from the Home
  * screen, Recents, widgets, or Xiaomi HyperIsland already know the user's exact window background,
- * theme mode, setup state, and animation speed on Frame 0 before async DataStore emits.
+ * theme mode, setup state, launch tab, navigation bar geometry, library nav mode, and animation
+ * speed on Frame 0 before async DataStore emits — eliminating white flashes and post-reveal layout
+ * jumps completely.
  */
 internal object StartupLaunchCache {
     private const val KEY_HAS_SNAPSHOT = "startup_cache_v1"
@@ -24,13 +28,24 @@ internal object StartupLaunchCache {
     private const val KEY_SETUP_COMPLETE = "startup_setup_complete"
     private const val KEY_ANIMATION_SPEED = "startup_animation_speed"
     private const val KEY_WINDOW_BG_ARGB = "startup_window_bg_argb"
+    private const val KEY_LAUNCH_TAB = "startup_launch_tab"
+    private const val KEY_NAV_BAR_STYLE = "startup_nav_bar_style"
+    private const val KEY_NAV_BAR_COMPACT = "startup_nav_bar_compact"
+    private const val KEY_NAV_BAR_CORNER_RADIUS = "startup_nav_bar_corner_radius"
+    private const val KEY_LIBRARY_NAV_MODE = "startup_library_nav_mode"
 
     private const val DEFAULT_LIGHT_BG_ARGB = 0xFFFDF7FF.toInt()
     private const val DEFAULT_DARK_BG_ARGB = 0xFF141218.toInt()
 
+    /** Synchronous shell-layout seeds hydrated before ViewModels start collecting DataStore. */
+    @Volatile internal var cachedNavBarStyle: String = NavBarStyle.DEFAULT
+    @Volatile internal var cachedNavBarCompactMode: Boolean = false
+    @Volatile internal var cachedNavBarCornerRadius: Int = DEFAULT_NAV_BAR_CORNER_RADIUS
+    @Volatile internal var cachedLibraryNavigationMode: String? = null
+
     /**
-     * Pre-populates [MainViewModel]'s process caches synchronously and returns the exact window
-     * background ARGB color to paint onto `MainActivity`'s window before `setContent`.
+     * Pre-populates [MainViewModel] and shell layout process caches synchronously and returns the
+     * exact window background ARGB color to paint onto `MainActivity`'s window before `setContent`.
      */
     fun hydrateForLaunch(context: Context): Int {
         val prefs = runCatching {
@@ -58,10 +73,24 @@ internal object StartupLaunchCache {
             if (MainViewModel.cachedSetupComplete == null && prefs.contains(KEY_SETUP_COMPLETE)) {
                 MainViewModel.cachedSetupComplete = prefs.getBoolean(KEY_SETUP_COMPLETE, false)
             }
+            if (MainViewModel.cachedLaunchTab == null) {
+                prefs.getString(KEY_LAUNCH_TAB, null)?.let { MainViewModel.cachedLaunchTab = it }
+            }
             val savedSpeed = prefs.getString(KEY_ANIMATION_SPEED, null)
             if (savedSpeed != null) {
                 MainViewModel.cachedAnimationSpeed = AnimationSpeed.fromStorageKey(savedSpeed)
             }
+            prefs.getString(KEY_NAV_BAR_STYLE, null)?.let { cachedNavBarStyle = it }
+            if (prefs.contains(KEY_NAV_BAR_COMPACT)) {
+                cachedNavBarCompactMode = prefs.getBoolean(KEY_NAV_BAR_COMPACT, false)
+            }
+            if (prefs.contains(KEY_NAV_BAR_CORNER_RADIUS)) {
+                cachedNavBarCornerRadius = prefs.getInt(
+                    KEY_NAV_BAR_CORNER_RADIUS,
+                    DEFAULT_NAV_BAR_CORNER_RADIUS
+                )
+            }
+            prefs.getString(KEY_LIBRARY_NAV_MODE, null)?.let { cachedLibraryNavigationMode = it }
             if (prefs.contains(KEY_WINDOW_BG_ARGB)) {
                 return prefs.getInt(KEY_WINDOW_BG_ARGB, defaultSystemBackgroundArgb(context))
             }
@@ -95,6 +124,48 @@ internal object StartupLaunchCache {
                 putInt(KEY_WINDOW_BG_ARGB, windowBgArgb)
                 apply()
             }
+        }
+    }
+
+    /** Persists the user's start tab so `NavHost` composes it on Frame 0 on cold starts. */
+    fun saveLaunchTab(context: Context, launchTab: String) {
+        MainViewModel.cachedLaunchTab = launchTab
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(FAST_FLAGS_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAUNCH_TAB, launchTab)
+                .apply()
+        }
+    }
+
+    /** Persists navigation shell geometry so cold launches never slide or resize after reveal. */
+    fun saveShellLayout(
+        context: Context,
+        navBarStyle: String,
+        navBarCompactMode: Boolean,
+        navBarCornerRadius: Int,
+        libraryNavigationMode: String?,
+    ) {
+        cachedNavBarStyle = navBarStyle
+        cachedNavBarCompactMode = navBarCompactMode
+        cachedNavBarCornerRadius = navBarCornerRadius
+        if (libraryNavigationMode != null) {
+            cachedLibraryNavigationMode = libraryNavigationMode
+        }
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(FAST_FLAGS_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .apply {
+                    putString(KEY_NAV_BAR_STYLE, navBarStyle)
+                    putBoolean(KEY_NAV_BAR_COMPACT, navBarCompactMode)
+                    putInt(KEY_NAV_BAR_CORNER_RADIUS, navBarCornerRadius)
+                    if (libraryNavigationMode != null) {
+                        putString(KEY_LIBRARY_NAV_MODE, libraryNavigationMode)
+                    }
+                    apply()
+                }
         }
     }
 

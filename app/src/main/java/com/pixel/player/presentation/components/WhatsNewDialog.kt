@@ -116,7 +116,7 @@ internal fun WhatsNewDialog(
     onDismiss: () -> Unit,
     onClosed: () -> Unit,
 ) {
-    val motionScheme = remember { MotionScheme.expressive() }
+    val motionScheme = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
     var isPresented by remember { mutableStateOf(open) }
     val backProgress = remember { Animatable(0f) }

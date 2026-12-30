@@ -142,7 +142,8 @@ fun MixComposerSheet(
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     val palette = neuralMixPalette()
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
+    val animationSpeed = com.pixel.player.ui.theme.LocalAnimationSpeed.current
     val requestLabel = stringResource(R.string.mix_request_label)
     val actionLabel = stringResource(R.string.mix_preview_action)
     val thinkingLabel = stringResource(R.string.mix_thinking)
@@ -168,7 +169,9 @@ fun MixComposerSheet(
     // container from overshooting the screen edges; the expressive scheme stays on its controls.
     val expanded = isGenerating || preview != null
     val expansionState = animateFloatAsState(if (expanded) 1f else 0f,
-        remember { MotionScheme.standard().slowSpatialSpec() }, label = "mix_expansion")
+        remember(animationSpeed) {
+            com.pixel.player.ui.theme.standardMotionSchemeFor(animationSpeed).slowSpatialSpec<Float>()
+        }, label = "mix_expansion")
     val expansion = { expansionState.value }
     val expandedLayout by remember { derivedStateOf { expansionState.value > 0f } }
     // The request page's header and body-content heights, reported by its arrangements: a
@@ -595,7 +598,7 @@ private fun MixPreviewActionBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = neuralMixPalette()
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val fabInteraction = remember { MutableInteractionSource() }
     val fabPressed by fabInteraction.collectIsPressedAsState()
     // Medium FAB corners (20 dp) round into a circle on press, on the expressive fast spatial spring.
@@ -664,7 +667,7 @@ private fun MixSuggestionRows(
     val rows = remember(suggestions, configuration) {
         suggestions.map { row -> row.map { it.toPill(resources) } }.filter { it.isNotEmpty() }
     }
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     // Built off the main thread on open; the first time, the rows grow in rather than pop.
     // They also leave while the keyboard is up, the same way the hero above does, and return with it.
     AnimatedVisibility(visible && rows.isNotEmpty(),
@@ -733,7 +736,7 @@ private fun MixSuggestionChip(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = remember(polygon) { MixPolygonShape(polygon) }
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val container by animateColorAsState(if (selected) colors.secondaryContainer else colors.surfaceContainer,
         motion.fastEffectsSpec(), label = "mix_suggestion_fill")
     val iconContainer by animateColorAsState(if (selected) colors.secondary else colors.surfaceContainerHighest,
@@ -782,7 +785,8 @@ private fun rememberFittedFontSize(text: String, style: TextStyle, area: IntSize
         (kotlin.math.floor(low * 2) / 2).coerceAtLeast(min.value)
     }
     val size = remember { Animatable(0f) }
-    val spec = remember { MotionScheme.expressive().defaultEffectsSpec<Float>() }
+    val motion = MaterialTheme.motionScheme
+    val spec = remember(motion) { motion.defaultEffectsSpec<Float>() }
     LaunchedEffect(target) {
         val value = target ?: return@LaunchedEffect
         if (size.value == 0f) size.snapTo(value) else size.animateTo(value, spec)

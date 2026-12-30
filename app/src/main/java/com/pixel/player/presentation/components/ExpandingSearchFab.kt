@@ -99,7 +99,7 @@ internal fun ExpandingSearchFab(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current

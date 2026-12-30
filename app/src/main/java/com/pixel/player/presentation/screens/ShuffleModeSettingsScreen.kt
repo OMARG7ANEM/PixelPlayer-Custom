@@ -128,7 +128,7 @@ private fun ShuffleModeSettingsContent(
     onBackClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val motion = remember { MotionScheme.expressive() }
+    val motion = MaterialTheme.motionScheme
     val listState = rememberLazyListState()
 
     CollapsibleTopBarScreen(

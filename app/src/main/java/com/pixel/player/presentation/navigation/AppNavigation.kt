@@ -26,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import com.pixel.player.R
+import com.pixel.player.utils.StartupLaunchCache
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -115,8 +117,9 @@ fun AppNavigation(
     onSearchBarActiveChange: (Boolean) -> Unit,
     onOpenSidebar: () -> Unit
 ) {
-    // Saved, and seeded synchronously from process cache so recreating MainActivity (e.g. from
-    // Xiaomi HyperIsland) composes NavHost on Frame 0 instead of stalling for DataStore.
+    // Saved, and seeded synchronously from StartupLaunchCache / process cache so cold & warm
+    // launches compose NavHost on Frame 0 underneath PixelPlayerSplash instead of stalling for DataStore.
+    val appContext = LocalContext.current.applicationContext
     var startDestination by rememberSaveable {
         mutableStateOf(
             when {
@@ -127,11 +130,12 @@ fun AppNavigation(
         )
     }
 
-    LaunchedEffect(Unit) {
-        val launchTab = userPreferencesRepository.launchTabFlow.first()
-        MainViewModel.cachedLaunchTab = launchTab
-        if (startDestination == null) {
-            startDestination = if (alwaysStartOnHome) Screen.Home.route else launchTab.toRoute()
+    LaunchedEffect(userPreferencesRepository) {
+        userPreferencesRepository.launchTabFlow.collect { launchTab ->
+            StartupLaunchCache.saveLaunchTab(appContext, launchTab)
+            if (startDestination == null) {
+                startDestination = if (alwaysStartOnHome) Screen.Home.route else launchTab.toRoute()
+            }
         }
     }
 

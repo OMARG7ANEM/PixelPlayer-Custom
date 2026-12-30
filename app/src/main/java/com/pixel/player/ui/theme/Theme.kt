@@ -89,6 +89,11 @@ internal fun expressiveMotionSchemeFor(speed: AnimationSpeed): MotionScheme {
     return if (speed == AnimationSpeed.BALANCED) base else ScaledMotionScheme(base, speed)
 }
 
+internal fun standardMotionSchemeFor(speed: AnimationSpeed): MotionScheme {
+    val base = MotionScheme.standard()
+    return if (speed == AnimationSpeed.BALANCED) base else ScaledMotionScheme(base, speed)
+}
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
