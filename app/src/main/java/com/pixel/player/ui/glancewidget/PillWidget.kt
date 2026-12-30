@@ -62,9 +62,10 @@ private fun PillContent(context: Context, playerInfo: PlayerInfo) {
     val pillHeight = dimensions.pillHeight
     val circle = dimensions.circleSize
     val showArtist = size.width >= WIDE_WIDTH && playerInfo.artistName.isNotEmpty()
+    val controlsWidth = if (dimensions.showSkipButtons) circle * 3 + 12.dp else circle
     val textWidth = (size.width - PILL_INSET * 2 -
         (if (dimensions.showCover) circle + PILL_COVER_GAP else PILL_COVER_GAP) -
-        PILL_TEXT_GAP - circle).coerceAtLeast(48.dp)
+        PILL_TEXT_GAP - controlsWidth).coerceAtLeast(48.dp)
 
     Box(
         modifier = GlanceModifier.fillMaxSize(),
@@ -100,7 +101,11 @@ private fun PillContent(context: Context, playerInfo: PlayerInfo) {
                     WidgetText(
                         text = playerInfo.songTitle.ifEmpty { context.getString(R.string.app_name) },
                         maxWidthDp = textWidth,
-                        fontSize = if (showArtist) 15.sp else 14.sp,
+                        fontSize = when {
+                            dimensions.showSkipButtons -> 16.sp
+                            showArtist -> 15.sp
+                            else -> 14.sp
+                        },
                         fontWeight = FontWeight.Bold,
                         color = colors.onSurface,
                         maxLines = 1
@@ -109,7 +114,7 @@ private fun PillContent(context: Context, playerInfo: PlayerInfo) {
                         WidgetText(
                             text = playerInfo.artistName,
                             maxWidthDp = textWidth,
-                            fontSize = 12.sp,
+                            fontSize = if (dimensions.showSkipButtons) 13.sp else 12.sp,
                             color = colors.onSurfaceVariant,
                             maxLines = 1
                         )
@@ -117,13 +122,50 @@ private fun PillContent(context: Context, playerInfo: PlayerInfo) {
                 }
             }
             Spacer(GlanceModifier.width(PILL_TEXT_GAP))
-            PlayPauseButton(
-                modifier = GlanceModifier.size(circle),
-                isPlaying = playerInfo.isPlaying,
-                backgroundColor = colors.primary,
-                iconColor = colors.onPrimary,
-                cornerRadius = if (playerInfo.isPlaying) 14.dp else circle / 2
-            )
+            if (dimensions.showSkipButtons) {
+                LeftToRightRow(
+                    modifier = GlanceModifier,
+                    gap = 6.dp,
+                    items = listOf(
+                        {
+                            PreviousButton(
+                                modifier = GlanceModifier.size(circle),
+                                backgroundColor = colors.secondaryContainer,
+                                iconColor = colors.onSecondaryContainer,
+                                cornerRadius = circle / 2,
+                                iconSize = 22.dp
+                            )
+                        },
+                        {
+                            PlayPauseButton(
+                                modifier = GlanceModifier.size(circle),
+                                isPlaying = playerInfo.isPlaying,
+                                backgroundColor = colors.primary,
+                                iconColor = colors.onPrimary,
+                                cornerRadius = if (playerInfo.isPlaying) 14.dp else circle / 2,
+                                iconSize = 24.dp
+                            )
+                        },
+                        {
+                            NextButton(
+                                modifier = GlanceModifier.size(circle),
+                                backgroundColor = colors.secondaryContainer,
+                                iconColor = colors.onSecondaryContainer,
+                                cornerRadius = circle / 2,
+                                iconSize = 22.dp
+                            )
+                        }
+                    )
+                )
+            } else {
+                PlayPauseButton(
+                    modifier = GlanceModifier.size(circle),
+                    isPlaying = playerInfo.isPlaying,
+                    backgroundColor = colors.primary,
+                    iconColor = colors.onPrimary,
+                    cornerRadius = if (playerInfo.isPlaying) 14.dp else circle / 2
+                )
+            }
         }
     }
 }

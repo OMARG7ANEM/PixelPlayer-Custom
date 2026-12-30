@@ -1389,8 +1389,9 @@ private fun FullscreenVideoContent(
                                 onSeekTo(activeResumePrompt.positionMs)
                             },
                             onStartOver = {
+                                // Playback already started from 0:00 while this prompt was shown;
+                                // keep playing seamlessly without jumping back to 0:00.
                                 TrackResumePromptBus.startOver(activeResumePrompt.mediaId)
-                                onSeekTo(0L)
                             },
                             modifier = Modifier
                                 .widthIn(max = 420.dp)

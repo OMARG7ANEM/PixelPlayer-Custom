@@ -272,3 +272,27 @@ fun RepeatButton(
         cornerRadius = cornerRadius
     )
 }
+
+@Composable
+fun FavoriteButton(
+    modifier: GlanceModifier,
+    isFavorite: Boolean,
+    backgroundColor: ColorProvider,
+    iconColor: ColorProvider,
+    cornerRadius: Dp,
+    iconSize: Dp = 20.dp
+) {
+    val context = LocalContext.current
+    WidgetIconButton(
+        modifier = modifier,
+        action = playerAction(PlayerActions.FAVORITE),
+        backgroundColor = backgroundColor,
+        iconColor = iconColor,
+        imageProvider = ImageProvider(
+            if (isFavorite) R.drawable.round_favorite_24 else R.drawable.rounded_favorite_24
+        ),
+        contentDescription = context.getString(R.string.cd_favorite),
+        iconSize = iconSize,
+        cornerRadius = cornerRadius
+    )
+}

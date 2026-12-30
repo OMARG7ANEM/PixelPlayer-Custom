@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -20,6 +21,7 @@ import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -121,6 +123,110 @@ private fun LyricsWidgetContent(context: Context, playerInfo: PlayerInfo, lines:
             }
             Spacer(GlanceModifier.width(8.dp))
             LyricsPlayButton(playerInfo.isPlaying)
+        }
+        return
+    }
+
+    if (isLyricsTabletSplit(size)) {
+        val padding = 18.dp
+        val leftColWidth = (size.width * 0.34f).coerceIn(148.dp, 196.dp)
+        val coverShape = lyricsCoverShape(size)
+        val lyricsWidth = (size.width - padding * 2 - leftColWidth - 18.dp).coerceAtLeast(120.dp)
+        Row(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .roundedBackground(colors.surface, 28.dp)
+                .padding(padding),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = GlanceModifier.width(leftColWidth).fillMaxHeight(),
+                horizontalAlignment = Alignment.Horizontal.Start
+            ) {
+                Column(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(16.dp)
+                        .clickable(
+                            onClick = openPlayer,
+                            rippleOverride = R.drawable.widget_header_ripple_16
+                        )
+                ) {
+                    AlbumArtImage(cover = rememberCover(playerInfo), shape = coverShape)
+                    Spacer(GlanceModifier.height(8.dp))
+                    WidgetText(
+                        text = playerInfo.songTitle.ifEmpty { context.getString(R.string.app_name) },
+                        maxWidthDp = leftColWidth,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1
+                    )
+                    if (playerInfo.artistName.isNotEmpty()) {
+                        WidgetText(
+                            text = playerInfo.artistName,
+                            maxWidthDp = leftColWidth,
+                            fontSize = 13.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                LeftToRightRow(
+                    modifier = GlanceModifier.fillMaxWidth().height(42.dp),
+                    gap = 6.dp,
+                    items = listOf(
+                        {
+                            PreviousButton(
+                                modifier = GlanceModifier.defaultWeight().height(42.dp),
+                                backgroundColor = colors.secondaryContainer,
+                                iconColor = colors.onSecondaryContainer,
+                                cornerRadius = 14.dp,
+                                iconSize = 19.dp
+                            )
+                        },
+                        {
+                            PlayPauseButton(
+                                modifier = GlanceModifier.defaultWeight().height(42.dp),
+                                isPlaying = playerInfo.isPlaying,
+                                backgroundColor = colors.primary,
+                                iconColor = colors.onPrimary,
+                                cornerRadius = if (playerInfo.isPlaying) 12.dp else 21.dp,
+                                iconSize = 21.dp
+                            )
+                        },
+                        {
+                            NextButton(
+                                modifier = GlanceModifier.defaultWeight().height(42.dp),
+                                backgroundColor = colors.secondaryContainer,
+                                iconColor = colors.onSecondaryContainer,
+                                cornerRadius = 14.dp,
+                                iconSize = 19.dp
+                            )
+                        }
+                    )
+                )
+            }
+            Spacer(GlanceModifier.width(18.dp))
+            LyricLines(
+                current = current,
+                next = next,
+                maxWidthDp = lyricsWidth,
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxHeight()
+                    .cornerRadius(16.dp)
+                    .clickable(
+                        onClick = openPlayer,
+                        rippleOverride = R.drawable.widget_header_ripple_16
+                    ),
+                gap = 10.dp,
+                currentSize = 23,
+                currentLines = 4,
+                nextSize = 16,
+                nextLines = 2
+            )
         }
         return
     }

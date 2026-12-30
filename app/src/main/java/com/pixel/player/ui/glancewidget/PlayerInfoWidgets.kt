@@ -150,13 +150,13 @@ internal class PlayerInfoWidgets(private val context: Context) : PlayerWidgetBoa
 
         private val entries = listOf(
             Entry(PixelPlayerGlanceWidget(), PixelPlayerGlanceWidgetReceiver::class.java, ::playerWidgetCovers),
-            Entry(BarWidget4x1(), BarWidget4x1Receiver::class.java) { WidgetCoverShapes(BarMetrics.COVER_SHAPE) },
+            Entry(BarWidget4x1(), BarWidget4x1Receiver::class.java) { WidgetCoverShapes(barMetrics(it).coverShape) },
             Entry(ControlWidget4x2(), ControlWidget4x2Receiver::class.java) {
                 WidgetCoverShapes(controlMetrics(it).coverShape)
             },
             Entry(GridWidget2x2(), GridWidget2x2Receiver::class.java) { WidgetCoverShapes(gridCoverShape(it)) },
             Entry(LyricsWidget(), LyricsWidgetReceiver::class.java) { size ->
-                WidgetCoverShapes(LYRICS_COVER_SHAPE.takeIf { showsLyricsCover(size) })
+                WidgetCoverShapes(lyricsCoverShape(size).takeIf { showsLyricsCover(size) })
             },
             Entry(PillWidget(), PillWidgetReceiver::class.java, ::pillCovers),
             Entry(PillWidgetWide(), PillWidgetWideReceiver::class.java, ::pillCovers),

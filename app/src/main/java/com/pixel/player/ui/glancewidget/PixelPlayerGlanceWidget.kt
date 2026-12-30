@@ -3,6 +3,7 @@ package com.pixel.player.ui.glancewidget
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -83,8 +84,8 @@ private fun PlayerWidgetContent(playerInfo: PlayerInfo) {
             PlayerWidgetLayout.COVER_ROW -> CoverRowLayout(playerInfo, covers, widgetRowHeight(size.height))
             PlayerWidgetLayout.TEXT_ROW -> TextRowLayout(playerInfo, covers, textRowMetrics(size))
             PlayerWidgetLayout.STACKED -> StackedLayout(playerInfo, covers, stackedMetrics(size).buttonHeight)
-            PlayerWidgetLayout.MEDIUM -> MediumLayout(playerInfo, covers, mediumMetrics(size).textLines)
-            PlayerWidgetLayout.LARGE -> LargeLayout(playerInfo, covers)
+            PlayerWidgetLayout.MEDIUM -> MediumLayout(playerInfo, covers, mediumMetrics(size))
+            PlayerWidgetLayout.LARGE -> LargeLayout(playerInfo, covers, largeMetrics(size))
             PlayerWidgetLayout.QUEUE -> QueueLayout(playerInfo, covers, queueMetrics(size))
         }
     }
@@ -140,7 +141,13 @@ private fun CoverRowLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, he
 private fun TextRowLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, metrics: TextRowMetrics) {
     val context = LocalContext.current
     val size = LocalSize.current
-    val buttonsWidth = if (metrics.showNext) ROW_BUTTON_WIDTH * 2 + ROW_BUTTON_GAP else ROW_BUTTON_WIDTH
+    val showPrevious = metrics.showNext && size.width >= 400.dp
+    val buttonCount = when {
+        showPrevious -> 3
+        metrics.showNext -> 2
+        else -> 1
+    }
+    val buttonsWidth = ROW_BUTTON_WIDTH * buttonCount + ROW_BUTTON_GAP * (buttonCount - 1)
     val textWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - metrics.cover -
         ROW_COVER_GAP - ROW_TEXT_GAP - buttonsWidth).coerceAtLeast(64.dp)
     Row(
@@ -161,7 +168,7 @@ private fun TextRowLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, met
             CurrentCover(playerInfo, covers)
             Spacer(GlanceModifier.width(ROW_COVER_GAP))
             Column(modifier = GlanceModifier.defaultWeight()) {
-                SongTitle(playerInfo, maxWidthDp = textWidth)
+                SongTitle(playerInfo, maxWidthDp = textWidth, fontSize = if (showPrevious) 17 else 16)
                 if (playerInfo.artistName.isNotEmpty() && metrics.height >= 40.dp) {
                     WidgetText(
                         text = playerInfo.artistName,
@@ -179,6 +186,9 @@ private fun TextRowLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, met
             modifier = GlanceModifier.fillMaxHeight(),
             gap = ROW_BUTTON_GAP,
             items = buildList {
+                if (showPrevious) {
+                    add { PreviousControl(buttonModifier, iconSize = 24.dp, cornerRadius = 14.dp) }
+                }
                 add {
                     PlayPauseControl(
                         buttonModifier,
@@ -188,7 +198,7 @@ private fun TextRowLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, met
                     )
                 }
                 if (metrics.showNext) {
-                    add { NextControl(buttonModifier, iconSize = 26.dp, cornerRadius = 10.dp) }
+                    add { NextControl(buttonModifier, iconSize = 24.dp, cornerRadius = 14.dp) }
                 }
             }
         )
@@ -222,9 +232,51 @@ private fun StackedLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, but
 }
 
 @Composable
-private fun MediumLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, textLines: Int) {
+private fun MediumLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, metrics: MediumMetrics) {
     val context = LocalContext.current
     val size = LocalSize.current
+    if (metrics.isSplit) {
+        val rightColWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - metrics.cover - 16.dp)
+            .coerceAtLeast(120.dp)
+        Row(
+            modifier = GlanceModifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CurrentCover(playerInfo, covers, openPlayerOnClick = true)
+            Spacer(GlanceModifier.width(16.dp))
+            val rightColModifier = if (metrics.cover >= 108.dp) {
+                GlanceModifier.defaultWeight().height(metrics.cover)
+            } else {
+                GlanceModifier.defaultWeight().fillMaxHeight()
+            }
+            Column(modifier = rightColModifier) {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .cornerRadius(16.dp)
+                        .clickable(
+                            onClick = openPlayerAction(context),
+                            rippleOverride = R.drawable.widget_header_ripple_16
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        SongTitle(playerInfo, maxWidthDp = rightColWidth, fontSize = 18, maxLines = 2)
+                        Spacer(GlanceModifier.height(2.dp))
+                        SongArtist(playerInfo, maxWidthDp = rightColWidth, fontSize = 14)
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                ProminentThreeControls(
+                    isPlaying = playerInfo.isPlaying,
+                    height = 48.dp,
+                    sideWidth = (rightColWidth * 0.25f).coerceIn(48.dp, 64.dp),
+                    iconSize = 22.dp
+                )
+            }
+        }
+        return
+    }
     val textWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - (covers.current?.width ?: 0.dp) - 12.dp)
         .coerceAtLeast(80.dp)
     Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -241,8 +293,8 @@ private fun MediumLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, text
             CurrentCover(playerInfo, covers)
             Spacer(GlanceModifier.width(12.dp))
             Column(modifier = GlanceModifier.defaultWeight()) {
-                SongTitle(playerInfo, maxWidthDp = textWidth, maxLines = textLines)
-                SongArtist(playerInfo, maxWidthDp = textWidth, maxLines = textLines)
+                SongTitle(playerInfo, maxWidthDp = textWidth, maxLines = metrics.textLines)
+                SongArtist(playerInfo, maxWidthDp = textWidth, maxLines = metrics.textLines)
             }
         }
         Spacer(GlanceModifier.height(MEDIUM_GAP))
@@ -251,9 +303,71 @@ private fun MediumLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, text
 }
 
 @Composable
-private fun LargeLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes) {
+private fun LargeLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, metrics: LargeMetrics) {
     val context = LocalContext.current
     val size = LocalSize.current
+    if (metrics.isSplit) {
+        val rightColWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - metrics.cover - 18.dp)
+            .coerceAtLeast(140.dp)
+        val textWidth = (rightColWidth - 50.dp).coerceAtLeast(80.dp)
+        Row(
+            modifier = GlanceModifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CurrentCover(playerInfo, covers, openPlayerOnClick = true)
+            Spacer(GlanceModifier.width(18.dp))
+            val rightColModifier = if (metrics.cover >= 120.dp) {
+                GlanceModifier.defaultWeight().height(metrics.cover)
+            } else {
+                GlanceModifier.defaultWeight().fillMaxHeight()
+            }
+            Column(modifier = rightColModifier) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = GlanceModifier
+                            .defaultWeight()
+                            .cornerRadius(16.dp)
+                            .clickable(
+                                onClick = openPlayerAction(context),
+                                rippleOverride = R.drawable.widget_header_ripple_16
+                            )
+                    ) {
+                        SongTitle(playerInfo, maxWidthDp = textWidth, fontSize = 20, maxLines = 2)
+                        Spacer(GlanceModifier.height(4.dp))
+                        SongArtist(playerInfo, maxWidthDp = textWidth, fontSize = 15)
+                    }
+                    Spacer(GlanceModifier.width(8.dp))
+                    FavoriteButton(
+                        modifier = GlanceModifier.size(42.dp),
+                        isFavorite = playerInfo.isFavorite,
+                        backgroundColor = if (playerInfo.isFavorite) {
+                            GlanceTheme.colors.primaryContainer
+                        } else {
+                            GlanceTheme.colors.surfaceVariant
+                        },
+                        iconColor = if (playerInfo.isFavorite) {
+                            GlanceTheme.colors.onPrimaryContainer
+                        } else {
+                            GlanceTheme.colors.onSurfaceVariant
+                        },
+                        cornerRadius = if (playerInfo.isFavorite) 14.dp else 21.dp,
+                        iconSize = 21.dp
+                    )
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                ProminentThreeControls(
+                    isPlaying = playerInfo.isPlaying,
+                    height = 54.dp,
+                    sideWidth = (rightColWidth * 0.25f).coerceIn(52.dp, 68.dp),
+                    iconSize = 24.dp
+                )
+            }
+        }
+        return
+    }
     val textWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - (covers.current?.width ?: 0.dp) - 12.dp - 4.dp - 48.dp)
         .coerceAtLeast(80.dp)
     Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -279,10 +393,9 @@ private fun LargeLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes) {
                 }
             }
             Spacer(GlanceModifier.width(4.dp))
-            val favoriteCorner = if (playerInfo.isFavorite) 14.dp else 24.dp
-            WidgetIconButton(
+            FavoriteButton(
                 modifier = GlanceModifier.size(44.dp),
-                action = playerAction(PlayerActions.FAVORITE),
+                isFavorite = playerInfo.isFavorite,
                 backgroundColor = if (playerInfo.isFavorite) {
                     GlanceTheme.colors.primaryContainer
                 } else {
@@ -293,16 +406,12 @@ private fun LargeLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes) {
                 } else {
                     GlanceTheme.colors.onSurfaceVariant
                 },
-                imageProvider = ImageProvider(
-                    if (playerInfo.isFavorite) R.drawable.round_favorite_24 else R.drawable.rounded_favorite_24
-                ),
-                contentDescription = context.getString(R.string.cd_favorite),
-                iconSize = 22.dp,
-                cornerRadius = favoriteCorner
+                cornerRadius = if (playerInfo.isFavorite) 14.dp else 24.dp,
+                iconSize = 22.dp
             )
         }
-        Spacer(GlanceModifier.height(20.dp))
-        ThreeControls(playerInfo.isPlaying, GlanceModifier.defaultWeight().fillMaxWidth())
+        Spacer(GlanceModifier.defaultWeight())
+        ThreeControls(playerInfo.isPlaying, GlanceModifier.fillMaxWidth().height(56.dp))
     }
 }
 
@@ -310,6 +419,77 @@ private fun LargeLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes) {
 private fun QueueLayout(playerInfo: PlayerInfo, covers: WidgetCoverShapes, metrics: QueueMetrics) {
     val context = LocalContext.current
     val size = LocalSize.current
+    if (metrics.isSplitHeader) {
+        val rightColWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - metrics.cover - 16.dp)
+            .coerceAtLeast(140.dp)
+        val textWidth = (rightColWidth - 48.dp).coerceAtLeast(80.dp)
+        Column(modifier = GlanceModifier.fillMaxSize()) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().height(metrics.cover),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CurrentCover(playerInfo, covers, openPlayerOnClick = true)
+                Spacer(GlanceModifier.width(16.dp))
+                Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .cornerRadius(16.dp)
+                                .clickable(
+                                    onClick = openPlayerAction(context),
+                                    rippleOverride = R.drawable.widget_header_ripple_16
+                                )
+                        ) {
+                            SongTitle(playerInfo, maxWidthDp = textWidth, fontSize = 19, maxLines = 1)
+                            Spacer(GlanceModifier.height(2.dp))
+                            SongArtist(playerInfo, maxWidthDp = textWidth, fontSize = 14)
+                        }
+                        Spacer(GlanceModifier.width(8.dp))
+                        FavoriteButton(
+                            modifier = GlanceModifier.size(40.dp),
+                            isFavorite = playerInfo.isFavorite,
+                            backgroundColor = if (playerInfo.isFavorite) {
+                                GlanceTheme.colors.primaryContainer
+                            } else {
+                                GlanceTheme.colors.surfaceVariant
+                            },
+                            iconColor = if (playerInfo.isFavorite) {
+                                GlanceTheme.colors.onPrimaryContainer
+                            } else {
+                                GlanceTheme.colors.onSurfaceVariant
+                            },
+                            cornerRadius = if (playerInfo.isFavorite) 12.dp else 20.dp,
+                            iconSize = 20.dp
+                        )
+                    }
+                    Spacer(GlanceModifier.defaultWeight())
+                    ProminentThreeControls(
+                        isPlaying = playerInfo.isPlaying,
+                        height = metrics.controls,
+                        sideWidth = (rightColWidth * 0.25f).coerceIn(48.dp, 64.dp),
+                        iconSize = 24.dp
+                    )
+                }
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Spacer(
+                    GlanceModifier
+                        .fillMaxWidth()
+                        .height(QUEUE_DIVIDER_HEIGHT)
+                        .background(GlanceTheme.colors.surfaceVariant)
+                        .cornerRadius(60.dp)
+                )
+            }
+            Spacer(GlanceModifier.height(QUEUE_DIVIDER_GAP))
+            covers.queue?.let { QueueCovers(playerInfo, it) }
+        }
+        return
+    }
     val textWidth = (size.width - PLAYER_WIDGET_PADDING * 2 - (covers.current?.width ?: 0.dp) - 16.dp)
         .coerceAtLeast(80.dp)
     Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -438,6 +618,32 @@ private fun SongArtist(playerInfo: PlayerInfo, maxWidthDp: Dp, fontSize: Int = 1
 }
 
 private fun RowScope.rowButton() = GlanceModifier.defaultWeight().fillMaxHeight()
+
+@Composable
+private fun ProminentThreeControls(
+    isPlaying: Boolean,
+    height: Dp,
+    sideWidth: Dp,
+    gap: Dp = 8.dp,
+    iconSize: Dp = 24.dp,
+) {
+    LeftToRightRow(
+        modifier = GlanceModifier.fillMaxWidth().height(height),
+        gap = gap,
+        items = listOf(
+            { PreviousControl(GlanceModifier.width(sideWidth).height(height), iconSize = iconSize, cornerRadius = 18.dp) },
+            {
+                PlayPauseControl(
+                    modifier = GlanceModifier.defaultWeight().height(height),
+                    isPlaying = isPlaying,
+                    iconSize = iconSize + 2.dp,
+                    cornerRadius = if (isPlaying) 14.dp else 28.dp
+                )
+            },
+            { NextControl(GlanceModifier.width(sideWidth).height(height), iconSize = iconSize, cornerRadius = 18.dp) }
+        )
+    )
+}
 
 @Composable
 private fun ThreeControls(

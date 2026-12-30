@@ -2,6 +2,7 @@ package com.pixel.player.ui.glancewidget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.glance.GlanceId
@@ -48,12 +49,85 @@ class GridWidget2x2 : GlanceAppWidget() {
         val isPlaying = playerInfo.isPlaying
         val colors = playerInfo.getWidgetColors()
 
-        val itemCornerRadius = 16.dp
-
         val size = LocalSize.current
         val minSide = min(size.width, size.height)
-        val dynamicIconSize = minSide * 0.14f
-        val dynamicPlayIconSize = minSide * 0.16f
+        val coverShape = gridCoverShape(size)
+        val dynamicIconSize = (minSide * 0.14f).coerceIn(18.dp, 34.dp)
+        val dynamicPlayIconSize = (minSide * 0.16f).coerceIn(22.dp, 40.dp)
+
+        if (isGridWideLayout(size)) {
+            val padding = if (size.height >= 180.dp) 18.dp else 14.dp
+            val gap = if (size.height >= 180.dp) 10.dp else 8.dp
+            val corner = if (size.height >= 180.dp) 20.dp else 16.dp
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .roundedBackground(colors.surface, 28.dp)
+                    .padding(padding)
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlbumArtImage(
+                        cover = rememberCover(playerInfo),
+                        shape = coverShape,
+                        modifier = GlanceModifier.clickable(
+                            onClick = openPlayerAction(context),
+                            rippleOverride = rippleWithRadius(coverShape.cornerRadius)
+                        )
+                    )
+                    Spacer(GlanceModifier.width(gap + 4.dp))
+                    Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                        PlayPauseButton(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .fillMaxWidth(),
+                            isPlaying = isPlaying,
+                            backgroundColor = colors.playPauseBackground,
+                            iconColor = colors.playPauseIcon,
+                            cornerRadius = if (isPlaying) 16.dp else 28.dp,
+                            iconSize = dynamicPlayIconSize
+                        )
+                        Spacer(GlanceModifier.height(gap))
+                        LeftToRightRow(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .fillMaxWidth(),
+                            gap = gap,
+                            items = listOf(
+                                {
+                                    PreviousButton(
+                                        modifier = GlanceModifier
+                                            .defaultWeight()
+                                            .fillMaxHeight(),
+                                        backgroundColor = colors.prevNextBackground,
+                                        iconColor = colors.prevNextIcon,
+                                        cornerRadius = corner,
+                                        iconSize = dynamicIconSize
+                                    )
+                                },
+                                {
+                                    NextButton(
+                                        modifier = GlanceModifier
+                                            .defaultWeight()
+                                            .fillMaxHeight(),
+                                        backgroundColor = colors.prevNextBackground,
+                                        iconColor = colors.prevNextIcon,
+                                        cornerRadius = corner,
+                                        iconSize = dynamicIconSize
+                                    )
+                                }
+                            )
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        val squareGap = if (minSide >= 200.dp) 10.dp else GRID_GAP
+        val itemCornerRadius = if (minSide >= 200.dp) 20.dp else 16.dp
 
         Box(
             modifier = GlanceModifier.fillMaxSize(),
@@ -75,14 +149,14 @@ class GridWidget2x2 : GlanceAppWidget() {
                     ) {
                         AlbumArtImage(
                             cover = rememberCover(playerInfo),
-                            shape = gridCoverShape(size),
+                            shape = coverShape,
                             modifier = GlanceModifier.clickable(
                                 onClick = openPlayerAction(context),
-                                rippleOverride = R.drawable.widget_button_ripple_16
+                                rippleOverride = rippleWithRadius(coverShape.cornerRadius)
                             )
                         )
 
-                        Spacer(GlanceModifier.width(GRID_GAP))
+                        Spacer(GlanceModifier.width(squareGap))
 
                         PlayPauseButton(
                             modifier = GlanceModifier
@@ -96,13 +170,13 @@ class GridWidget2x2 : GlanceAppWidget() {
                         )
                     }
 
-                    Spacer(GlanceModifier.height(GRID_GAP))
+                    Spacer(GlanceModifier.height(squareGap))
 
                     LeftToRightRow(
                         modifier = GlanceModifier
                             .defaultWeight()
                             .fillMaxWidth(),
-                        gap = GRID_GAP,
+                        gap = squareGap,
                         items = listOf(
                             {
                                 PreviousButton(

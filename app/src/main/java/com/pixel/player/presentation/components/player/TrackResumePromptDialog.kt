@@ -58,8 +58,9 @@ fun TrackResumePromptHost(playerViewModel: PlayerViewModel) {
             playerViewModel.seekTo(current.positionMs)
         },
         onStartOver = {
+            // Playback already started from 0:00 while this prompt was shown, so clear the saved
+            // resume point and dismiss without seeking back to 0:00 and replaying the first seconds.
             TrackResumePromptBus.startOver(current.mediaId)
-            playerViewModel.seekTo(0L)
         },
         onDismiss = {
             TrackResumePromptBus.clear(current.mediaId)

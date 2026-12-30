@@ -52,10 +52,16 @@ class BarWidget4x1 : GlanceAppWidget() {
         val size = LocalSize.current
         val metrics = barMetrics(size)
         val colors = playerInfo.getWidgetColors()
-        val controlButtonCornerRadius = 16.dp
-        val buttonCount = if (metrics.showPrevious) 3 else 2
-        val textWidth = (size.width - BarMetrics.PADDING * 2 - BarMetrics.COVER - BarMetrics.TEXT_GAP * 2 -
-            BarMetrics.BUTTON * buttonCount - BarMetrics.BUTTON_GAP * (buttonCount - 1))
+        val spacious = metrics.cover >= 58.dp
+        val controlButtonCornerRadius = if (spacious) 18.dp else 16.dp
+        val buttonGap = if (spacious) 8.dp else BarMetrics.BUTTON_GAP
+        val textGap = if (spacious) 12.dp else BarMetrics.TEXT_GAP
+        val playButtonWidth = if (spacious) (metrics.buttonSize * 1.18f) else metrics.buttonSize
+        val sideButtons = (if (metrics.showPrevious) 2 else 1) + (if (metrics.showFavorite) 1 else 0)
+        val totalButtonCount = sideButtons + 1
+        val controlsTotalWidth = metrics.buttonSize * sideButtons + playButtonWidth +
+            buttonGap * (totalButtonCount - 1)
+        val textWidth = (size.width - BarMetrics.PADDING * 2 - metrics.cover - textGap * 2 - controlsTotalWidth)
             .coerceAtLeast(48.dp)
 
         Box(
@@ -80,9 +86,9 @@ class BarWidget4x1 : GlanceAppWidget() {
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AlbumArtImage(cover = rememberCover(playerInfo), shape = BarMetrics.COVER_SHAPE)
+                    AlbumArtImage(cover = rememberCover(playerInfo), shape = metrics.coverShape)
 
-                    Spacer(GlanceModifier.width(BarMetrics.TEXT_GAP))
+                    Spacer(GlanceModifier.width(textGap))
 
                     Column(
                         modifier = GlanceModifier
@@ -93,53 +99,78 @@ class BarWidget4x1 : GlanceAppWidget() {
                         WidgetText(
                             text = title,
                             maxWidthDp = textWidth,
-                            fontSize = 14.sp,
+                            fontSize = if (spacious) 16.sp else 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.onSurface,
                             maxLines = 1
                         )
-                        Spacer(GlanceModifier.height(2.dp))
+                        Spacer(GlanceModifier.height(if (spacious) 3.dp else 2.dp))
                         WidgetText(
                             text = artist,
                             maxWidthDp = textWidth,
-                            fontSize = 12.sp,
+                            fontSize = if (spacious) 13.sp else 12.sp,
                             color = colors.artist,
                             maxLines = 1
                         )
                     }
                 }
 
-                Spacer(GlanceModifier.width(BarMetrics.TEXT_GAP))
+                Spacer(GlanceModifier.width(textGap))
 
+                val iconSize = if (spacious) 22.dp else 20.dp
+                val playIconSize = if (spacious) 25.dp else 22.dp
                 LeftToRightRow(
                     modifier = GlanceModifier,
-                    gap = BarMetrics.BUTTON_GAP,
+                    gap = buttonGap,
                     items = buildList {
+                        if (metrics.showFavorite) {
+                            add {
+                                FavoriteButton(
+                                    modifier = GlanceModifier.size(metrics.buttonSize),
+                                    isFavorite = playerInfo.isFavorite,
+                                    backgroundColor = if (playerInfo.isFavorite) {
+                                        colors.playPauseBackground
+                                    } else {
+                                        colors.prevNextBackground
+                                    },
+                                    iconColor = if (playerInfo.isFavorite) {
+                                        colors.playPauseIcon
+                                    } else {
+                                        colors.prevNextIcon
+                                    },
+                                    cornerRadius = if (playerInfo.isFavorite) 14.dp else 24.dp,
+                                    iconSize = iconSize
+                                )
+                            }
+                        }
                         if (metrics.showPrevious) {
                             add {
                                 PreviousButton(
-                                    modifier = GlanceModifier.size(BarMetrics.BUTTON),
+                                    modifier = GlanceModifier.size(metrics.buttonSize),
                                     backgroundColor = colors.prevNextBackground,
                                     iconColor = colors.prevNextIcon,
-                                    cornerRadius = controlButtonCornerRadius
+                                    cornerRadius = controlButtonCornerRadius,
+                                    iconSize = iconSize
                                 )
                             }
                         }
                         add {
                             PlayPauseButton(
-                                modifier = GlanceModifier.size(BarMetrics.BUTTON),
+                                modifier = GlanceModifier.size(width = playButtonWidth, height = metrics.buttonSize),
                                 isPlaying = isPlaying,
                                 backgroundColor = colors.playPauseBackground,
                                 iconColor = colors.playPauseIcon,
-                                cornerRadius = if (isPlaying) 14.dp else 24.dp
+                                cornerRadius = if (isPlaying) 14.dp else 28.dp,
+                                iconSize = playIconSize
                             )
                         }
                         add {
                             NextButton(
-                                modifier = GlanceModifier.size(BarMetrics.BUTTON),
+                                modifier = GlanceModifier.size(metrics.buttonSize),
                                 backgroundColor = colors.prevNextBackground,
                                 iconColor = colors.prevNextIcon,
-                                cornerRadius = controlButtonCornerRadius
+                                cornerRadius = controlButtonCornerRadius,
+                                iconSize = iconSize
                             )
                         }
                     }

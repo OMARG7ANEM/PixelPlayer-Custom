@@ -53,19 +53,42 @@ class WidgetLayoutsTest {
     @Test
     fun `the control widget shows its whole button row in landscape`() {
         for (width in listOf(245.dp, 276.dp, 400.dp, 554.dp)) {
-            for (height in 96..240) {
+            for (height in 96..280) {
                 val size = DpSize(width, height.dp)
                 val metrics = controlMetrics(size)
-                val content = if (metrics.isSingleRow) {
-                    maxOf(metrics.cover, metrics.buttonHeight)
-                } else {
-                    metrics.cover + metrics.buttonHeight
+                val content = when {
+                    metrics.isSingleRow -> maxOf(metrics.cover, metrics.buttonHeight)
+                    metrics.isSplitLayout -> metrics.cover
+                    else -> metrics.cover + metrics.buttonHeight
                 }
                 assertFits(size, needed = content + metrics.padding * 2, available = size.height)
+                if (metrics.isSplitLayout) {
+                    val splitGap = if (metrics.isTabletLarge) CONTROL_SPLIT_GAP else 14.dp
+                    val rightCol = size.width - metrics.padding * 2 - metrics.cover - splitGap
+                    assertFits(size, needed = 180.dp, available = rightCol)
+                }
             }
         }
         assertThat(controlMetrics(DpSize(554.dp, 117.dp)).isSingleRow).isTrue()
         assertThat(controlMetrics(DpSize(360.dp, 224.dp)).cover).isEqualTo(80.dp)
+        // Spacious Xiaomi Pad 8 tablet card switches to native two-column hero split.
+        val tabletControl = controlMetrics(DpSize(540.dp, 270.dp))
+        assertThat(tabletControl.isSplitLayout).isTrue()
+        assertThat(tabletControl.isTwoRowSplit).isTrue()
+        assertThat(tabletControl.cover.value).isAtLeast(160f)
+    }
+
+    @Test
+    fun `tablet widget sizes stay proportional and never overflow`() {
+        val tabletCard = DpSize(540.dp, 270.dp)
+        assertThat(largeMetrics(DpSize(480.dp, 200.dp)).isSplit).isTrue()
+        assertThat(mediumMetrics(DpSize(480.dp, 160.dp)).isSplit).isTrue()
+        assertThat(queueMetrics(tabletCard).isSplitHeader).isTrue()
+        assertThat(barMetrics(DpSize(500.dp, 100.dp)).cover.value).isAtLeast(64f)
+        assertThat(barMetrics(DpSize(500.dp, 100.dp)).showFavorite).isTrue()
+        assertThat(isGridWideLayout(DpSize(420.dp, 200.dp))).isTrue()
+        assertThat(isLyricsTabletSplit(tabletCard)).isTrue()
+        assertThat(resolvePillDimensions(DpSize(480.dp, 72.dp)).showSkipButtons).isTrue()
     }
 
     @Test
