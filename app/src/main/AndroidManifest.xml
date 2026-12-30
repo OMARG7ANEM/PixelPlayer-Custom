@@ -97,28 +97,21 @@
 
         <!--
           Alternate launcher icons (presentation/settings/icons/AppIcon.kt). Exactly one alias is
-          enabled; Settings > Appearance > App icon switches them. They target a no-display
-          trampoline so MainActivity stays the root of the app's task and disabling an alias
-          never finishes it. Static shortcuts are declared per alias because the system reads
+          enabled; Settings > Appearance > App icon switches them. Each alias targets MainActivity
+          directly so Android 12-16 / Xiaomi HyperOS attaches the system SplashScreen directly to
+          MainActivity's task (eliminating any trampoline window teardown or icon disappear/reappear
+          gap during launch). Static shortcuts are declared per alias because the system reads
           them from the enabled launcher entry.
           Never rename or remove a shipped alias: its stored enabled state outlives it, and an
           install could be left with no launcher entry.
         -->
-        <activity
-            android:name=".presentation.settings.icons.IconLauncherActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.App.LauncherTrampoline" />
-
         <activity-alias
             android:name=".AppIconDefault"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -135,7 +128,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_monochrome"
             android:roundIcon="@mipmap/ic_launcher_monochrome"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -152,7 +145,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_midnight"
             android:roundIcon="@mipmap/ic_launcher_midnight"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -169,7 +162,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_amoled"
             android:roundIcon="@mipmap/ic_launcher_amoled"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -186,7 +179,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_retro"
             android:roundIcon="@mipmap/ic_launcher_retro"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -203,7 +196,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_vinyl"
             android:roundIcon="@mipmap/ic_launcher_vinyl"
-            android:targetActivity=".presentation.settings.icons.IconLauncherActivity">
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
