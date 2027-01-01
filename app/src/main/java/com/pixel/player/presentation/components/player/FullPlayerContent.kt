@@ -705,6 +705,8 @@ fun FullPlayerContent(
             EmbeddedPlayerVideoCard(
                 aspectRatio = videoAspectRatio,
                 resolutionLabel = videoResolutionLabel,
+                frameRate = videoFrameRate,
+                isPlaying = isPlayingProvider(),
                 isAttached = currentSheetState == PlayerSheetState.EXPANDED && !isFullscreenVideoOpen,
                 maxHeight = videoHeight,
                 skipBackSeconds = skipBackSeconds,

@@ -1497,6 +1497,13 @@ class PlayerViewModel @Inject constructor(
             initialValue = 30
         )
 
+    val trackResumePositions: StateFlow<Map<String, Long>> = userPreferencesRepository.trackResumePositionsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
+
     val hasSeenCurrentChangelog: StateFlow<Boolean> = userPreferencesRepository.lastSeenChangelogVersionFlow
         .map { seenVersion -> seenVersion == com.pixel.player.BuildConfig.VERSION_NAME }
         .stateIn(
