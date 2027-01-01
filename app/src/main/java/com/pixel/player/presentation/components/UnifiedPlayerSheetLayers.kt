@@ -160,7 +160,8 @@ internal fun BoxScope.UnifiedPlayerMiniAndFullLayers(
                     totalDuration = infrequentPlayerState.totalDuration,
                     isVisible = showMiniProgress,
                     playbackSpeedProvider = { latestMiniSpeed.value },
-                    halfRate = true
+                    halfRate = true,
+                    targetFrameIntervalMs = 50L
                 )
                 // Read only while the mini player draws its progress (ring, fill or line).
                 val miniProgressFractionProvider = remember(smoothMiniProgressState) {

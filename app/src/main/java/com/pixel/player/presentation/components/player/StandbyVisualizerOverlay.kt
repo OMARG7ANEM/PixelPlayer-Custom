@@ -318,8 +318,8 @@ internal fun StandbyVisualizerDialog(
     ) {
         val view = LocalView.current
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        val isPlayingNow = isPlayingProvider()
         DisposableEffect(dialogWindow, view) {
-            dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dialogWindow != null) {
                 val attrs = dialogWindow.attributes
                 attrs.layoutInDisplayCutoutMode =
@@ -337,6 +337,16 @@ internal fun StandbyVisualizerDialog(
                 insetsController?.show(WindowInsetsCompat.Type.systemBars())
                 dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+        }
+        // Only hold FLAG_KEEP_SCREEN_ON while actively playing; pausing lets the screen sleep
+        // naturally so leaving Standby/Visualizer paused never drains battery overnight.
+        DisposableEffect(dialogWindow, isPlayingNow) {
+            if (isPlayingNow) {
+                dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {}
         }
 
         StandbyVisualizerContent(
@@ -474,6 +484,7 @@ private fun StandbyVisualizerContent(
         totalDuration = totalDuration,
         isVisible = showPlaybackBar || isVinylStandby,
         halfRate = (mode == StandbySurfaceMode.STANDBY && !isVinylStandby) || isPowerSaveMode,
+        targetFrameIntervalMs = if (showPlaybackBar) 33L else 250L
     )
 
     // Clock refreshes once per minute (zero wasted vsync wakeups) + gentle OLED pixel-shift.
@@ -1676,16 +1687,17 @@ private fun VisualizerStage(
             }
             return@LaunchedEffect
         }
+        // Match AudioVisualizerBus FFT cadence (20 ms = 50 fps normal, 40 ms = 25 fps Power Save)
+        // so 120/144 Hz panels never waste GPU cycles drawing duplicate frames between FFT updates.
+        val minIntervalNanos = if (isPowerSaveMode) 40_000_000L else 20_000_000L
         var lastNanos = Long.MIN_VALUE
-        var skipNext = false
         while (isActive) {
             withFrameNanos { nanos ->
-                if (isPowerSaveMode) {
-                    skipNext = !skipNext
-                    if (skipNext) return@withFrameNanos
+                if (lastNanos != Long.MIN_VALUE && nanos - lastNanos < minIntervalNanos - 2_000_000L) {
+                    return@withFrameNanos
                 }
-                val dt = if (lastNanos == Long.MIN_VALUE) 0.016f
-                else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                val dt = if (lastNanos == Long.MIN_VALUE) 0.020f
+                else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.01f, 0.08f)
                 lastNanos = nanos
                 wavePhase = (wavePhase + dt * 2.4f) % (2f * PI.toFloat())
 

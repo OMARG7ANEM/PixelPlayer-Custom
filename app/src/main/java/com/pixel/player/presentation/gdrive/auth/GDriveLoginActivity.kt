@@ -125,13 +125,13 @@ class GDriveLoginViewModel @Inject constructor(
         }
     }
 
-    fun addSharedLink(link: String, title: String, onDone: () -> Unit) {
+    fun addSharedLink(link: String, title: String, onDone: (Int) -> Unit) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isBusy = true, errorMessage = null)
             repository.addSharedFileLink(link, title).fold(
-                onSuccess = {
+                onSuccess = { count ->
                     _uiState.value = _uiState.value.copy(isBusy = false)
-                    onDone()
+                    onDone(count)
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(isBusy = false, errorMessage = err.message)
@@ -369,7 +369,11 @@ private fun GDriveLoginScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = { drivePickerLauncher.launch(arrayOf("audio/*")) },
+                        onClick = {
+                            drivePickerLauncher.launch(
+                                arrayOf("audio/*", "application/ogg", "application/octet-stream")
+                            )
+                        },
                         enabled = !state.isBusy,
                         shape = appCornerShape(16.dp),
                         modifier = Modifier
@@ -415,10 +419,14 @@ private fun GDriveLoginScreen(
                     )
                     FilledTonalButton(
                         onClick = {
-                            viewModel.addSharedLink(sharedLink, sharedTitle) {
+                            viewModel.addSharedLink(sharedLink, sharedTitle) { count ->
                                 Toast.makeText(
                                     context,
-                                    context.getString(R.string.gdrive_toast_link_added),
+                                    if (count > 1) {
+                                        context.getString(R.string.gdrive_toast_imported, count)
+                                    } else {
+                                        context.getString(R.string.gdrive_toast_link_added)
+                                    },
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 onClose()

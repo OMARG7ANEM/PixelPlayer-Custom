@@ -172,19 +172,20 @@ internal fun VinylStandbyStage(
     val latestOnSeek by rememberUpdatedState(onSeek)
     val latestOnStageTap by rememberUpdatedState(onStageTap)
 
-    // Smooth 144 Hz (or half-rate in Power Save) vinyl spin; suspends completely when paused (0 wakeups).
+    // Power-friendly smooth vinyl spin (30 fps normal, 20 fps Power Save -> 0.6 deg/frame at
+    // 18 deg/sec, visually silky while cutting Standby GPU & LTPO display draw by 75%+).
+    // Suspends completely when paused (0 wakeups).
     LaunchedEffect(isPlaying, isScrubbingCd, isPowerSaveMode) {
         if (!isPlaying || isScrubbingCd) return@LaunchedEffect
+        val minIntervalNanos = if (isPowerSaveMode) 50_000_000L else 33_000_000L
         var lastNanos = Long.MIN_VALUE
-        var skipFrame = false
         while (isActive) {
             withFrameNanos { nanos ->
-                if (isPowerSaveMode) {
-                    skipFrame = !skipFrame
-                    if (skipFrame) return@withFrameNanos
+                if (lastNanos != Long.MIN_VALUE && nanos - lastNanos < minIntervalNanos - 2_000_000L) {
+                    return@withFrameNanos
                 }
-                val dt = if (lastNanos == Long.MIN_VALUE) 0.016f
-                else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                val dt = if (lastNanos == Long.MIN_VALUE) 0.033f
+                else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.01f, 0.08f)
                 lastNanos = nanos
                 // Calm authentic 33 RPM aesthetic (~18 deg/sec -> 20s per full revolution).
                 discRotationDeg = (discRotationDeg + dt * 18f) % 360f

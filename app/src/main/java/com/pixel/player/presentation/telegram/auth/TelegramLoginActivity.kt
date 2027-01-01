@@ -88,6 +88,7 @@ class TelegramLoginViewModel @Inject constructor(
     val uiState: StateFlow<TelegramLoginUiState> = _uiState.asStateFlow()
 
     init {
+        repository.acquireSessionLease()
         viewModelScope.launch {
             val started = repository.ensureClientStarted()
             if (!started) {
@@ -120,6 +121,11 @@ class TelegramLoginViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        repository.releaseSessionLease()
     }
 
     fun submitPhone(phone: String) {

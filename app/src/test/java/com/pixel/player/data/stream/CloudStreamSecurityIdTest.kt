@@ -1,6 +1,9 @@
 package com.pixel.player.data.stream
 
+import com.pixel.player.data.gdrive.GDriveRepository
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -43,6 +46,16 @@ class CloudStreamSecurityIdTest {
         assertFalse(CloudStreamSecurity.validateGDriveFileId("short"))
         assertFalse(CloudStreamSecurity.validateGDriveFileId("../etc/passwd"))
         assertFalse(CloudStreamSecurity.validateGDriveFileId("invalid/slash12345"))
+
+        assertEquals(
+            "1AbCdEfGhIjKlMnOpQr_2-3",
+            GDriveRepository.extractDriveFileId("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr_2-3/view?usp=sharing")
+        )
+        assertEquals(
+            "1XyZ9876543210_FolderId",
+            GDriveRepository.extractDriveFolderId("https://drive.google.com/drive/folders/1XyZ9876543210_FolderId?usp=sharing")
+        )
+        assertNull(GDriveRepository.extractDriveFolderId("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr_2-3/view"))
     }
 
     @Test

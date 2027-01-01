@@ -74,6 +74,9 @@ internal class FramePacer {
  */
 private val decorativePacer = FramePacer()
 
+/** True when [frameNanos] falls on the shared 60 fps decorative vsync schedule. */
+internal fun isDecorativeTick(frameNanos: Long): Boolean = decorativePacer.isTick(frameNanos)
+
 /**
  * Calls [onTick] with the frame time on each decorative frame, until it returns false.
  *
@@ -174,13 +177,22 @@ val LocalPowerSaveMode = staticCompositionLocalOf { false }
 internal fun rememberLoopingPhase(running: Boolean, periodMillis: Int): FloatState {
     val phase = remember { mutableFloatStateOf(0f) }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isPowerSaveMode = LocalPowerSaveMode.current
     val isMoving = running &&
         lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
         !LocalCoveredByPlayer.current.value
-    LaunchedEffect(isMoving, periodMillis) {
+    LaunchedEffect(isMoving, periodMillis, isPowerSaveMode) {
         if (!isMoving) return@LaunchedEffect
+        var skipFrame = false
+        var pendingNanos = 0L
         advanceOnDecorativeFrames { elapsedNanos ->
-            phase.floatValue = (phase.floatValue + elapsedNanos / (periodMillis * NanosPerMilli)) % 1f
+            pendingNanos += elapsedNanos
+            if (isPowerSaveMode) {
+                skipFrame = !skipFrame
+                if (skipFrame) return@advanceOnDecorativeFrames true
+            }
+            phase.floatValue = (phase.floatValue + pendingNanos / (periodMillis * NanosPerMilli)) % 1f
+            pendingNanos = 0L
             true
         }
     }

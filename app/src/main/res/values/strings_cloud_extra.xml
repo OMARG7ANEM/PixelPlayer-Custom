@@ -13,7 +13,7 @@
     <string name="telegram_dashboard_title">Telegram Cloud</string>
     <string name="telegram_dashboard_add_channel">Add Channel or Chat</string>
     <string name="telegram_dashboard_sync_all">Sync All</string>
-    <string name="telegram_dashboard_search_hint">Search @username or pick from your chats</string>
+    <string name="telegram_dashboard_search_hint">Search any channel, group, or @username…</string>
     <string name="telegram_dashboard_no_channels">No channels synced yet. Add your music channels or Saved Messages to stream them in your library.</string>
     <string name="telegram_dashboard_disconnect_title">Disconnect Telegram?</string>
     <string name="telegram_dashboard_disconnect_body">This logs out of Telegram and removes synced Telegram tracks from your library.</string>
@@ -25,8 +25,8 @@
     <string name="gdrive_dashboard_title">Google Drive</string>
     <string name="gdrive_connect_quick_import">Import from Google Drive App</string>
     <string name="gdrive_connect_quick_import_desc">1-tap select audio files directly from your Google Drive app — zero setup required.</string>
-    <string name="gdrive_connect_link_title">Add Shared Drive File Link</string>
-    <string name="gdrive_connect_link_hint">Paste Google Drive file link (drive.google.com/file/d/…)</string>
+    <string name="gdrive_connect_link_title">Add Shared Drive File or Folder Link</string>
+    <string name="gdrive_connect_link_hint">Paste Google Drive file or folder link…</string>
     <string name="gdrive_connect_link_name_hint">Track title (optional)</string>
     <string name="gdrive_connect_link_add">Add Link</string>
     <string name="gdrive_connect_oauth_title">Full Drive Folder Sync (OAuth2)</string>

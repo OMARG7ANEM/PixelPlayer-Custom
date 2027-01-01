@@ -28,6 +28,7 @@ import com.pixel.player.data.stream.CloudStreamSecurity
 import com.pixel.player.data.stream.writeCloudLibrary
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.SimpleDateFormat
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.TimeZone
 import javax.inject.Inject
@@ -46,9 +47,11 @@ data class DriveFolderItem(val id: String, val name: String)
 
 /**
  * Unified Google Drive repository supporting 3 zero-bloat ways to stream audio:
- * 1. OAuth2 PKCE (loopback browser flow) for full folder browsing & auto-syncing.
+ * 1. OAuth2 PKCE (loopback browser flow) with full My Drive, Shared with me, search, and
+ *    recursive subfolder audio syncing (including audio files with generic MIME types).
  * 2. 1-Tap Native Google Drive App Document Picker (SAF persistable URI import, zero setup).
- * 3. Direct Shared Google Drive File Links (`drive.google.com/file/d/...`, zero setup).
+ * 3. Direct Shared Google Drive File OR Folder Links (`drive.google.com/file/d/...` or
+ *    `drive.google.com/drive/folders/...`).
  */
 @Singleton
 class GDriveRepository @Inject constructor(
@@ -188,13 +191,30 @@ class GDriveRepository @Inject constructor(
         }
     }
 
-    suspend fun listDriveFolders(parentId: String = "root"): Result<List<DriveFolderItem>> = withContext(Dispatchers.IO) {
+    /**
+     * Lists ALL folders inside [parentId], or ALL "Shared with me" folders, or searches across
+     * all Drives with complete pagination.
+     */
+    suspend fun listDriveFolders(
+        parentId: String = "root",
+        sharedWithMe: Boolean = false,
+        searchQuery: String? = null
+    ): Result<List<DriveFolderItem>> = withContext(Dispatchers.IO) {
         runCatching {
             ensureFreshAccessToken() ?: error("Please sign in to Google Drive first")
             val folders = mutableListOf<DriveFolderItem>()
             var nextToken: String? = null
+            var pages = 0
             do {
-                val json = JSONObject(api.listFolders(parentId, nextToken))
+                pages++
+                val json = JSONObject(
+                    api.listFolders(
+                        parentId = parentId,
+                        sharedWithMe = sharedWithMe,
+                        searchQuery = searchQuery,
+                        pageToken = nextToken
+                    )
+                )
                 val files = json.optJSONArray("files")
                 if (files != null) {
                     for (i in 0 until files.length()) {
@@ -203,7 +223,7 @@ class GDriveRepository @Inject constructor(
                     }
                 }
                 nextToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
-            } while (nextToken != null)
+            } while (nextToken != null && pages < 15)
             folders
         }
     }
@@ -216,7 +236,11 @@ class GDriveRepository @Inject constructor(
         }
     }
 
-    suspend fun addAndSyncFolder(folderId: String, folderName: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun addAndSyncFolder(
+        folderId: String,
+        folderName: String,
+        onProgress: (Int) -> Unit = {}
+    ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             ensureFreshAccessToken() ?: error("Please sign in to Google Drive first")
             gDriveDao.insertFolder(
@@ -227,11 +251,11 @@ class GDriveRepository @Inject constructor(
                     lastSyncTime = System.currentTimeMillis()
                 )
             )
-            syncFolderInternal(folderId, folderName)
+            syncFolderRecursive(folderId, folderName, onProgress)
         }
     }
 
-    suspend fun syncAllFolders(): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun syncAllFolders(onProgress: (Int) -> Unit = {}): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val folders = gDriveDao.getAllFoldersList().filter {
                 it.folderId != VIRTUAL_FOLDER_SHARED_LINKS && it.folderId != VIRTUAL_FOLDER_IMPORTED
@@ -243,7 +267,9 @@ class GDriveRepository @Inject constructor(
             ensureFreshAccessToken() ?: error("Please sign in to Google Drive to sync folders")
             var total = 0
             for (folder in folders) {
-                total += syncFolderInternal(folder.folderId, folder.name)
+                total += syncFolderRecursive(folder.folderId, folder.name) { found ->
+                    onProgress(total + found)
+                }
             }
             total
         }
@@ -267,8 +293,10 @@ class GDriveRepository @Inject constructor(
                     )
                 }
                 val (displayName, fileSize) = queryDocumentInfo(uri)
+                val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                if (!isAudioFile(displayName, mimeType)) continue
+
                 val (artist, title) = splitArtistAndTitle(displayName)
-                val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "audio/mpeg"
                 val stableFileId = "saf_${uri.toString().hashCode().toLong().absoluteValue}"
 
                 imported.add(
@@ -281,7 +309,7 @@ class GDriveRepository @Inject constructor(
                         album = "Google Drive",
                         duration = 0L,
                         albumArtUrl = null,
-                        mimeType = mimeType,
+                        mimeType = mimeType.ifBlank { "audio/mpeg" },
                         fileSize = fileSize,
                         dateAdded = now,
                         contentOverrideUri = uri.toString()
@@ -289,6 +317,7 @@ class GDriveRepository @Inject constructor(
                 )
             }
 
+            if (imported.isEmpty()) error("No supported audio files selected")
             gDriveDao.insertSongs(imported)
             val totalImported = gDriveDao.getAllSongsList().count { it.folderId == VIRTUAL_FOLDER_IMPORTED }
             gDriveDao.insertFolder(
@@ -307,15 +336,31 @@ class GDriveRepository @Inject constructor(
     }
 
     /**
-     * Adds a shared Google Drive file link (`drive.google.com/file/d/<ID>/view` or `?id=<ID>`)
-     * so it streams via `gdrive://<ID>` through [GDriveStreamProxy] with zero setup.
+     * Adds a shared Google Drive file link (`drive.google.com/file/d/<ID>`) OR shared Drive folder
+     * link (`drive.google.com/drive/folders/<ID>` when signed in with OAuth).
      */
-    suspend fun addSharedFileLink(rawUrl: String, customTitle: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun addSharedFileLink(rawUrl: String, customTitle: String? = null): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            val folderId = extractDriveFolderId(rawUrl)
+            if (folderId != null) {
+                if (ensureFreshAccessToken() == null) {
+                    error("Sign in with Google OAuth below to sync an entire Drive folder link, or paste a single file link.")
+                }
+                val folderName = customTitle?.trim()?.takeIf { it.isNotBlank() }
+                    ?: runCatching { api.getFileMetadata(folderId).optString("name") }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Shared Drive Folder"
+                return@runCatching addAndSyncFolder(folderId, folderName).getOrThrow()
+            }
+
             val fileId = extractDriveFileId(rawUrl)
-                ?: error("Could not find a valid Google Drive file ID in that link")
+                ?: error("Could not find a valid Google Drive file or folder ID in that link")
             val now = System.currentTimeMillis()
-            val rawName = customTitle?.trim()?.takeIf { it.isNotBlank() } ?: "Google Drive Track ($fileId)"
+            val metaName = if (ensureFreshAccessToken() != null) {
+                runCatching { api.getFileMetadata(fileId).optString("name") }.getOrNull()?.takeIf { it.isNotBlank() }
+            } else null
+            val rawName = customTitle?.trim()?.takeIf { it.isNotBlank() }
+                ?: metaName
+                ?: "Google Drive Track ($fileId)"
             val (artist, title) = splitArtistAndTitle(rawName)
 
             gDriveDao.insertSong(
@@ -346,6 +391,7 @@ class GDriveRepository @Inject constructor(
             prefs.edit().putBoolean(KEY_HAS_IMPORTED_TRACKS, true).apply()
             _isConnectedFlow.value = true
             syncUnifiedLibrary()
+            1
         }
     }
 
@@ -376,32 +422,73 @@ class GDriveRepository @Inject constructor(
         runCatching { cloudAccountCleanup.onAccountRemoved(CloudAccountRef.GDrive) }
     }
 
-    private suspend fun syncFolderInternal(folderId: String, folderName: String): Int {
-        val fetched = mutableListOf<GDriveSongEntity>()
-        var pageToken: String? = null
-        do {
-            val json = JSONObject(api.listAudioFiles(folderId, pageToken))
-            val files = json.optJSONArray("files")
-            if (files != null) {
-                for (i in 0 until files.length()) {
-                    fetched.add(parseDriveFile(files.getJSONObject(i), folderId, folderName))
-                }
-            }
-            pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
-        } while (pageToken != null)
+    /**
+     * Recursively scans [rootFolderId] and all nested subfolders (BFS, cycle-safe) so multi-album
+     * Google Drive directories fetch 100% of their audio files, regardless of generic Drive MIME types.
+     */
+    private suspend fun syncFolderRecursive(
+        rootFolderId: String,
+        rootFolderName: String,
+        onProgress: (Int) -> Unit = {}
+    ): Int {
+        val fetched = LinkedHashMap<String, GDriveSongEntity>()
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Pair<String, String>>()
+        queue.add(rootFolderId to rootFolderName)
+        visited.add(rootFolderId)
 
-        gDriveDao.deleteSongsByFolder(folderId)
-        if (fetched.isNotEmpty()) gDriveDao.insertSongs(fetched)
+        var scannedFolders = 0
+        while (queue.isNotEmpty() && scannedFolders < MAX_RECURSIVE_SUBFOLDERS && fetched.size < MAX_SYNC_TRACKS) {
+            val (currentFolderId, currentAlbumName) = queue.removeFirst()
+            scannedFolders++
+
+            var pageToken: String? = null
+            var pages = 0
+            do {
+                pages++
+                val json = JSONObject(api.listFolderChildren(currentFolderId, pageToken))
+                val files = json.optJSONArray("files")
+                if (files != null) {
+                    for (i in 0 until files.length()) {
+                        val obj = files.getJSONObject(i)
+                        val itemId = obj.getString("id")
+                        val itemName = obj.optString("name", "Drive Audio")
+                        val mimeType = obj.optString("mimeType", "")
+
+                        if (mimeType == GDriveConstants.FOLDER_MIME_TYPE) {
+                            if (visited.add(itemId) && visited.size <= MAX_RECURSIVE_SUBFOLDERS) {
+                                queue.add(itemId to itemName.ifBlank { currentAlbumName })
+                            }
+                        } else if (isAudioFile(itemName, mimeType)) {
+                            fetched.putIfAbsent(
+                                itemId,
+                                parseDriveFile(
+                                    file = obj,
+                                    rootFolderId = rootFolderId,
+                                    albumName = currentAlbumName
+                                )
+                            )
+                        }
+                    }
+                }
+                onProgress(fetched.size)
+                pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+            } while (pageToken != null && pages < 20 && fetched.size < MAX_SYNC_TRACKS)
+        }
+
+        val songsList = fetched.values.toList()
+        gDriveDao.deleteSongsByFolder(rootFolderId)
+        if (songsList.isNotEmpty()) gDriveDao.insertSongs(songsList)
         gDriveDao.insertFolder(
             GDriveFolderEntity(
-                folderId = folderId,
-                name = folderName,
-                songCount = fetched.size,
+                folderId = rootFolderId,
+                name = rootFolderName,
+                songCount = songsList.size,
                 lastSyncTime = System.currentTimeMillis()
             )
         )
         syncUnifiedLibrary()
-        return fetched.size
+        return songsList.size
     }
 
     suspend fun syncUnifiedLibrary() = withContext(Dispatchers.IO) {
@@ -424,7 +511,7 @@ class GDriveRepository @Inject constructor(
             crossRefs.add(SongArtistCrossRef(songId = songId, artistId = artistId, isPrimary = true))
 
             val albumName = item.album.ifBlank { "Google Drive" }
-            val albumId = toUnifiedAlbumId(item.folderId)
+            val albumId = toUnifiedAlbumId("${item.folderId}_$albumName")
             albums.putIfAbsent(
                 albumId,
                 AlbumEntity(
@@ -485,27 +572,34 @@ class GDriveRepository @Inject constructor(
         )
     }
 
-    private fun parseDriveFile(file: JSONObject, folderId: String, folderName: String): GDriveSongEntity {
+    private fun parseDriveFile(file: JSONObject, rootFolderId: String, albumName: String): GDriveSongEntity {
         val fileId = file.getString("id")
         val name = file.optString("name", "Drive Audio")
         val (artist, title) = splitArtistAndTitle(name)
-        val mimeType = file.optString("mimeType", "audio/mpeg")
+        val mimeType = file.optString("mimeType", "audio/mpeg").ifBlank { "audio/mpeg" }
         val fileSize = file.optLong("size", 0L)
         val thumb = file.optString("thumbnailLink").takeIf { it.isNotBlank() }
         val modified = parseIsoTime(file.optString("modifiedTime"))
         return GDriveSongEntity(
-            id = "${folderId}_$fileId",
+            id = "${rootFolderId}_$fileId",
             driveFileId = fileId,
-            folderId = folderId,
+            folderId = rootFolderId,
             title = title,
             artist = artist,
-            album = folderName.ifBlank { "Google Drive" },
+            album = albumName.ifBlank { "Google Drive" },
             duration = 0L,
             albumArtUrl = thumb,
             mimeType = mimeType,
             fileSize = fileSize,
             dateAdded = modified
         )
+    }
+
+    private fun isAudioFile(fileName: String, mimeType: String): Boolean {
+        val normalizedMime = mimeType.lowercase(Locale.ROOT)
+        if (normalizedMime.startsWith("audio/") || normalizedMime == "application/ogg") return true
+        val lowerName = fileName.lowercase(Locale.ROOT)
+        return GDriveConstants.AUDIO_EXTENSIONS.any { lowerName.endsWith(it) }
     }
 
     private fun queryDocumentInfo(uri: Uri): Pair<String, Long> {
@@ -552,8 +646,8 @@ class GDriveRepository @Inject constructor(
     private fun toUnifiedSongId(key: String): Long =
         -(GDRIVE_SONG_ID_OFFSET + key.hashCode().toLong().absoluteValue)
 
-    private fun toUnifiedAlbumId(folderId: String): Long =
-        -(GDRIVE_ALBUM_ID_OFFSET + folderId.hashCode().toLong().absoluteValue)
+    private fun toUnifiedAlbumId(key: String): Long =
+        -(GDRIVE_ALBUM_ID_OFFSET + key.hashCode().toLong().absoluteValue)
 
     companion object {
         private const val KEY_ACCESS_TOKEN = "gdrive_access_token"
@@ -566,11 +660,20 @@ class GDriveRepository @Inject constructor(
         private const val GDRIVE_SONG_ID_OFFSET = 6_000_000_000_000L
         private const val GDRIVE_ALBUM_ID_OFFSET = 7_000_000_000_000L
         private const val GDRIVE_PARENT_DIRECTORY = "/Cloud/GoogleDrive"
+        private const val MAX_RECURSIVE_SUBFOLDERS = 60
+        private const val MAX_SYNC_TRACKS = 5_000
         const val VIRTUAL_FOLDER_IMPORTED = "__imported_saf__"
         const val VIRTUAL_FOLDER_SHARED_LINKS = "__shared_links__"
 
         private val FILE_PATH_REGEX = Regex("/file/d/([A-Za-z0-9_-]{8,128})")
+        private val FOLDER_PATH_REGEX = Regex("/folders/([A-Za-z0-9_-]{8,128})")
         private val QUERY_ID_REGEX = Regex("[?&]id=([A-Za-z0-9_-]{8,128})")
+
+        fun extractDriveFolderId(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isBlank()) return null
+            return FOLDER_PATH_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+        }
 
         fun extractDriveFileId(rawInput: String): String? {
             val trimmed = rawInput.trim()

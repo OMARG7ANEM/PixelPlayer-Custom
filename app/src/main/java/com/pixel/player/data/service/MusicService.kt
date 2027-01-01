@@ -468,7 +468,9 @@ class MusicService : MediaLibraryService() {
 
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 1500L
         /** How much of a long track is lost at most when the process is killed while it plays. */
-        private const val POSITION_SAVE_INTERVAL_MS = 30_000L
+        private const val POSITION_SAVE_INTERVAL_MS = 120_000L
+        /** Longer cadence while the screen is off to maximize CPU deep sleep & minimize flash I/O. */
+        private const val POSITION_SAVE_SCREEN_OFF_INTERVAL_MS = 180_000L
         /** Continue where you left: positions nearer the start than this are not worth resuming. */
         private const val RESUME_MIN_POSITION_MS = 5_000L
         /** Continue where you left: this close to the end counts as finished. */
@@ -2829,8 +2831,18 @@ class MusicService : MediaLibraryService() {
         positionSaveJob?.cancel()
         if (!isPlaying) return
         positionSaveJob = serviceScope.launch {
+            val powerManager = getSystemService(android.os.PowerManager::class.java)
             while (true) {
-                delay(POSITION_SAVE_INTERVAL_MS)
+                val intervalMs = if (powerManager?.isInteractive == false) {
+                    POSITION_SAVE_SCREEN_OFF_INTERVAL_MS
+                } else {
+                    POSITION_SAVE_INTERVAL_MS
+                }
+                delay(intervalMs)
+                // Do not wake a sleeping hardware-offloaded ExoPlayer just for a periodic checkpoint;
+                // pause, track changes, seeks, task removal, and onDestroy always save immediately.
+                val exo = engine.presentedPlayer as? androidx.media3.exoplayer.ExoPlayer
+                if (exo?.isSleepingForOffload == true) continue
                 persistPlaybackSnapshot()
                 if (continueWhereYouLeftEnabled) {
                     saveCurrentTrackResumePosition(engine.presentedPlayer)

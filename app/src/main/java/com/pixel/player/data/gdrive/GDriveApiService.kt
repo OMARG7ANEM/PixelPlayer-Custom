@@ -18,17 +18,20 @@ object GDriveConstants {
     const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     const val USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v2/userinfo"
     const val DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
+    const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 
-    val AUDIO_MIME_TYPES = setOf(
-        "audio/mpeg", "audio/mp3", "audio/flac", "audio/wav", "audio/x-wav",
-        "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/opus",
-        "audio/x-aiff", "audio/alac", "audio/aiff", "audio/x-flac",
-        "audio/vnd.wave", "audio/webm", "application/ogg"
+    val AUDIO_EXTENSIONS = setOf(
+        ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".oga",
+        ".opus", ".alac", ".aiff", ".aif", ".wma", ".amr", ".3ga",
+        ".mka", ".weba", ".mp2", ".mid", ".midi"
     )
 }
 
 /**
  * Lightweight zero-Play-Services OkHttp client for Google Drive REST API v3 & OAuth2 PKCE.
+ * Passes `includeItemsFromAllDrives=true&supportsAllDrives=true&pageSize=1000` on every listing
+ * call so folders and files in My Drive, Shared with me, nested subfolders, and Shared Drives are
+ * all discovered reliably.
  */
 @Singleton
 class GDriveApiService @Inject constructor(
@@ -46,7 +49,7 @@ class GDriveApiService @Inject constructor(
     fun getAuthHeader(): String? = accessToken?.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
 
     fun getApiStreamUrl(fileId: String): String =
-        "${GDriveConstants.DRIVE_API_BASE}/files/$fileId?alt=media"
+        "${GDriveConstants.DRIVE_API_BASE}/files/$fileId?alt=media&supportsAllDrives=true"
 
     fun getPublicDownloadUrl(fileId: String): String =
         "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t"
@@ -108,42 +111,53 @@ class GDriveApiService @Inject constructor(
         }.getOrNull()
     }
 
-    suspend fun listFolders(parentId: String = "root", pageToken: String? = null): String {
-        val query = "'$parentId' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false"
-        val fields = "nextPageToken,files(id,name)"
-        val url = buildString {
-            append(GDriveConstants.DRIVE_API_BASE).append("/files")
-            append("?q=").append(URLEncoder.encode(query, "UTF-8"))
-            append("&fields=").append(URLEncoder.encode(fields, "UTF-8"))
-            append("&pageSize=100&orderBy=name")
-            if (pageToken != null) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
-        }
-        return executeGet(url)
+    suspend fun getFileMetadata(fileId: String): JSONObject = withContext(Dispatchers.IO) {
+        val fields = "id,name,mimeType,size,modifiedTime,thumbnailLink"
+        val url = "${GDriveConstants.DRIVE_API_BASE}/files/$fileId" +
+            "?fields=${URLEncoder.encode(fields, "UTF-8")}&supportsAllDrives=true"
+        JSONObject(executeGet(url))
     }
 
-    suspend fun listAudioFiles(folderId: String, pageToken: String? = null): String {
-        val mimeQuery = GDriveConstants.AUDIO_MIME_TYPES.joinToString(" or ") { "mimeType='$it'" }
-        val query = "'$folderId' in parents and ($mimeQuery) and trashed=false"
-        val fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink)"
-        val url = buildString {
-            append(GDriveConstants.DRIVE_API_BASE).append("/files")
-            append("?q=").append(URLEncoder.encode(query, "UTF-8"))
-            append("&fields=").append(URLEncoder.encode(fields, "UTF-8"))
-            append("&pageSize=100&orderBy=name")
-            if (pageToken != null) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+    /** Lists subfolders inside [parentId], or all "Shared with me" folders, or searches across all Drives. */
+    suspend fun listFolders(
+        parentId: String = "root",
+        sharedWithMe: Boolean = false,
+        searchQuery: String? = null,
+        pageToken: String? = null
+    ): String {
+        val query = when {
+            !searchQuery.isNullOrBlank() -> {
+                val escaped = searchQuery.trim().replace("\\", "\\\\").replace("'", "\\'")
+                "name contains '$escaped' and mimeType='${GDriveConstants.FOLDER_MIME_TYPE}' and trashed=false"
+            }
+            sharedWithMe ->
+                "sharedWithMe=true and mimeType='${GDriveConstants.FOLDER_MIME_TYPE}' and trashed=false"
+            else ->
+                "'$parentId' in parents and mimeType='${GDriveConstants.FOLDER_MIME_TYPE}' and trashed=false"
         }
-        return executeGet(url)
+        val fields = "nextPageToken,files(id,name,mimeType)"
+        return executeGet(buildListFilesUrl(query = query, fields = fields, pageToken = pageToken))
+    }
+
+    /**
+     * Lists ALL children (files + subfolders) inside [folderId] without brittle MIME-type filters,
+     * so audio files labeled `application/octet-stream` or inside nested subfolders are never missed.
+     */
+    suspend fun listFolderChildren(folderId: String, pageToken: String? = null): String {
+        val query = "'$folderId' in parents and trashed=false"
+        val fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink)"
+        return executeGet(buildListFilesUrl(query = query, fields = fields, pageToken = pageToken))
     }
 
     suspend fun createFolder(name: String, parentId: String = "root"): String = withContext(Dispatchers.IO) {
         val auth = getAuthHeader() ?: error("Not signed in to Google Drive")
         val payload = JSONObject().apply {
             put("name", name)
-            put("mimeType", "application/vnd.google-apps.folder")
+            put("mimeType", GDriveConstants.FOLDER_MIME_TYPE)
             put("parents", org.json.JSONArray().put(parentId))
         }.toString()
         val request = Request.Builder()
-            .url("${GDriveConstants.DRIVE_API_BASE}/files")
+            .url("${GDriveConstants.DRIVE_API_BASE}/files?supportsAllDrives=true")
             .header("Authorization", auth)
             .post(payload.toRequestBody("application/json".toMediaType()))
             .build()
@@ -152,6 +166,17 @@ class GDriveApiService @Inject constructor(
             if (!resp.isSuccessful) error("Drive createFolder failed (${resp.code}): $body")
             body
         }
+    }
+
+    private fun buildListFilesUrl(query: String, fields: String, pageToken: String?): String = buildString {
+        append(GDriveConstants.DRIVE_API_BASE).append("/files")
+        append("?q=").append(URLEncoder.encode(query, "UTF-8"))
+        append("&fields=").append(URLEncoder.encode(fields, "UTF-8"))
+        append("&pageSize=1000")
+        append("&orderBy=name")
+        append("&includeItemsFromAllDrives=true")
+        append("&supportsAllDrives=true")
+        if (pageToken != null) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
     }
 
     private suspend fun executeGet(url: String): String = withContext(Dispatchers.IO) {

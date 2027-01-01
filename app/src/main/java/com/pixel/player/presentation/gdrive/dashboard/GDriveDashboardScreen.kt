@@ -8,8 +8,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,13 +26,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,10 +51,12 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -78,12 +89,19 @@ import com.pixel.player.ui.theme.RoundedSans
 import com.pixel.player.ui.theme.appCornerShape
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+enum class DriveBrowseTab(val label: String) {
+    MY_DRIVE("My Drive"),
+    SHARED_WITH_ME("Shared with me")
+}
 
 data class GDriveDashboardUiState(
     val isConnected: Boolean = false,
@@ -94,6 +112,8 @@ data class GDriveDashboardUiState(
     val isSyncing: Boolean = false,
     val statusMessage: String? = null,
     val remoteFolders: List<DriveFolderItem> = emptyList(),
+    val breadcrumbs: List<DriveFolderItem> = listOf(DriveFolderItem("root", "My Drive")),
+    val browseTab: DriveBrowseTab = DriveBrowseTab.MY_DRIVE,
     val isBrowsingFolders: Boolean = false
 )
 
@@ -104,14 +124,27 @@ class GDriveDashboardViewModel @Inject constructor(
     private val _isSyncing = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _remoteFolders = MutableStateFlow<List<DriveFolderItem>>(emptyList())
+    private val _breadcrumbs = MutableStateFlow(listOf(DriveFolderItem("root", "My Drive")))
+    private val _browseTab = MutableStateFlow(DriveBrowseTab.MY_DRIVE)
     private val _isBrowsing = MutableStateFlow(false)
+    private var browseJob: Job? = null
+
+    private data class BrowseExtra(
+        val msg: String?,
+        val remote: List<DriveFolderItem>,
+        val crumbs: List<DriveFolderItem>,
+        val tab: DriveBrowseTab,
+        val browsing: Boolean
+    )
 
     val uiState: StateFlow<GDriveDashboardUiState> = combine(
         repository.isConnectedFlow,
         repository.observeFolders(),
         repository.observeSongCount(),
         _isSyncing,
-        combine(_statusMessage, _remoteFolders, _isBrowsing) { msg, remote, browsing -> Triple(msg, remote, browsing) }
+        combine(_statusMessage, _remoteFolders, _breadcrumbs, _browseTab, _isBrowsing) { m, r, c, t, b ->
+            BrowseExtra(m, r, c, t, b)
+        }
     ) { connected, folders, songCount, syncing, extra ->
         GDriveDashboardUiState(
             isConnected = connected,
@@ -120,9 +153,11 @@ class GDriveDashboardViewModel @Inject constructor(
             folders = folders,
             totalSongs = songCount,
             isSyncing = syncing,
-            statusMessage = extra.first,
-            remoteFolders = extra.second,
-            isBrowsingFolders = extra.third
+            statusMessage = extra.msg,
+            remoteFolders = extra.remote,
+            breadcrumbs = extra.crumbs,
+            browseTab = extra.tab,
+            isBrowsingFolders = extra.browsing
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), GDriveDashboardUiState())
 
@@ -138,10 +173,73 @@ class GDriveDashboardViewModel @Inject constructor(
         }
     }
 
-    fun browseDriveFolders(parentId: String = "root") {
-        viewModelScope.launch {
+    fun openBrowseTab(tab: DriveBrowseTab) {
+        _browseTab.value = tab
+        val rootCrumb = if (tab == DriveBrowseTab.MY_DRIVE) {
+            DriveFolderItem("root", "My Drive")
+        } else {
+            DriveFolderItem("__shared__", "Shared with me")
+        }
+        _breadcrumbs.value = listOf(rootCrumb)
+        browseInternal(
+            parentId = "root",
+            sharedWithMe = tab == DriveBrowseTab.SHARED_WITH_ME,
+            searchQuery = null
+        )
+    }
+
+    fun openSubfolder(folder: DriveFolderItem) {
+        _breadcrumbs.value = _breadcrumbs.value + folder
+        browseInternal(parentId = folder.id, sharedWithMe = false, searchQuery = null)
+    }
+
+    fun navigateToBreadcrumb(index: Int) {
+        val current = _breadcrumbs.value
+        if (index !in current.indices) return
+        val trimmed = current.take(index + 1)
+        _breadcrumbs.value = trimmed
+        val target = trimmed.last()
+        val isSharedRoot = target.id == "__shared__"
+        browseInternal(
+            parentId = if (isSharedRoot) "root" else target.id,
+            sharedWithMe = isSharedRoot,
+            searchQuery = null
+        )
+    }
+
+    fun searchFolders(query: String, immediate: Boolean = false) {
+        browseJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            val currentTarget = _breadcrumbs.value.lastOrNull()
+            val isSharedRoot = currentTarget?.id == "__shared__"
+            browseInternal(
+                parentId = if (isSharedRoot || currentTarget == null) "root" else currentTarget.id,
+                sharedWithMe = isSharedRoot,
+                searchQuery = null
+            )
+            return
+        }
+        browseJob = viewModelScope.launch {
+            if (!immediate) delay(350L)
             _isBrowsing.value = true
-            repository.listDriveFolders(parentId).fold(
+            repository.listDriveFolders(searchQuery = trimmed).fold(
+                onSuccess = { list -> _remoteFolders.value = list },
+                onFailure = { err -> _statusMessage.value = err.message }
+            )
+            _isBrowsing.value = false
+        }
+    }
+
+    private fun browseInternal(parentId: String, sharedWithMe: Boolean, searchQuery: String?) {
+        browseJob?.cancel()
+        browseJob = viewModelScope.launch {
+            _isBrowsing.value = true
+            repository.listDriveFolders(
+                parentId = parentId,
+                sharedWithMe = sharedWithMe,
+                searchQuery = searchQuery
+            ).fold(
                 onSuccess = { list -> _remoteFolders.value = list },
                 onFailure = { err -> _statusMessage.value = err.message }
             )
@@ -150,9 +248,10 @@ class GDriveDashboardViewModel @Inject constructor(
     }
 
     fun createAndSyncMusicFolder(onDone: () -> Unit) {
+        val parent = _breadcrumbs.value.lastOrNull()?.id?.takeUnless { it == "__shared__" } ?: "root"
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.createMusicFolder().fold(
+            repository.createMusicFolder(parent).fold(
                 onSuccess = { folder ->
                     repository.addAndSyncFolder(folder.id, folder.name)
                     _statusMessage.value = "Created & synced ${folder.name}"
@@ -167,7 +266,10 @@ class GDriveDashboardViewModel @Inject constructor(
     fun selectFolder(folder: DriveFolderItem, onDone: () -> Unit) {
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.addAndSyncFolder(folder.id, folder.name).fold(
+            _statusMessage.value = "Syncing ${folder.name} & subfolders…"
+            repository.addAndSyncFolder(folder.id, folder.name) { found ->
+                _statusMessage.value = "Syncing ${folder.name} ($found audio tracks found)…"
+            }.fold(
                 onSuccess = { count -> _statusMessage.value = "Synced $count tracks from ${folder.name}" },
                 onFailure = { err -> _statusMessage.value = err.message }
             )
@@ -180,7 +282,10 @@ class GDriveDashboardViewModel @Inject constructor(
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.syncAllFolders().fold(
+            _statusMessage.value = "Syncing all Google Drive folders…"
+            repository.syncAllFolders { found ->
+                _statusMessage.value = "Scanning Google Drive ($found tracks found)…"
+            }.fold(
                 onSuccess = { count -> _statusMessage.value = "Synced $count Google Drive tracks" },
                 onFailure = { err -> _statusMessage.value = err.message }
             )
@@ -300,7 +405,11 @@ fun GDriveDashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilledTonalButton(
-                                onClick = { drivePickerLauncher.launch(arrayOf("audio/*")) },
+                                onClick = {
+                                    drivePickerLauncher.launch(
+                                        arrayOf("audio/*", "application/ogg", "application/octet-stream")
+                                    )
+                                },
                                 enabled = !state.isSyncing,
                                 shape = appCornerShape(16.dp),
                                 modifier = Modifier.weight(1f)
@@ -312,7 +421,7 @@ fun GDriveDashboardScreen(
                             FilledTonalButton(
                                 onClick = {
                                     if (state.hasOAuthSession) {
-                                        viewModel.browseDriveFolders("root")
+                                        viewModel.openBrowseTab(DriveBrowseTab.MY_DRIVE)
                                         showFolderSheet = true
                                     } else {
                                         context.startActivity(Intent(context, GDriveLoginActivity::class.java))
@@ -416,6 +525,14 @@ fun GDriveDashboardScreen(
 
     if (showFolderSheet) {
         val sheetState = rememberModalSheetState(skipPartiallyExpanded = true)
+        var folderSearch by remember { mutableStateOf("") }
+
+        LaunchedEffect(folderSearch) {
+            if (folderSearch.isNotBlank()) {
+                viewModel.searchFolders(folderSearch, immediate = false)
+            }
+        }
+
         ModalBottomSheet(
             onDismissRequest = { showFolderSheet = false },
             sheetState = sheetState
@@ -425,7 +542,7 @@ fun GDriveDashboardScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = stringResource(R.string.gdrive_browse_folders),
@@ -433,15 +550,108 @@ fun GDriveDashboardScreen(
                     fontFamily = RoundedSans,
                     fontWeight = FontWeight.Bold
                 )
-                FilledTonalButton(
-                    onClick = { viewModel.createAndSyncMusicFolder { showFolderSheet = false } },
-                    enabled = !state.isSyncing,
-                    shape = appCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+
+                // My Drive / Shared with me switcher
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DriveBrowseTab.entries.forEach { tab ->
+                        val selected = state.browseTab == tab
+                        Surface(
+                            onClick = {
+                                folderSearch = ""
+                                viewModel.openBrowseTab(tab)
+                            },
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = RoundedSans,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Search ANY folder across entire Google Drive
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.gdrive_create_music_folder))
+                    OutlinedTextField(
+                        value = folderSearch,
+                        onValueChange = {
+                            folderSearch = it
+                            if (it.isBlank()) viewModel.searchFolders("", immediate = true)
+                        },
+                        placeholder = { Text("Search all Drive folders…") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { viewModel.searchFolders(folderSearch, immediate = true) }
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = { viewModel.searchFolders(folderSearch, immediate = true) },
+                        enabled = !state.isBrowsingFolders
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    }
+                }
+
+                // Clickable subfolder breadcrumb path
+                if (folderSearch.isBlank() && state.breadcrumbs.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        state.breadcrumbs.forEachIndexed { idx, crumb ->
+                            if (idx > 0) {
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                onClick = { viewModel.navigateToBreadcrumb(idx) },
+                                shape = CircleShape,
+                                color = if (idx == state.breadcrumbs.lastIndex) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    Color.Transparent
+                                }
+                            ) {
+                                Text(
+                                    text = crumb.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.browseTab == DriveBrowseTab.MY_DRIVE && folderSearch.isBlank()) {
+                    FilledTonalButton(
+                        onClick = { viewModel.createAndSyncMusicFolder { showFolderSheet = false } },
+                        enabled = !state.isSyncing,
+                        shape = appCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.gdrive_create_music_folder))
+                    }
                 }
 
                 if (state.isBrowsingFolders) {
@@ -467,11 +677,12 @@ fun GDriveDashboardScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !state.isSyncing) {
-                                        viewModel.selectFolder(folder) { showFolderSheet = false }
+                                        folderSearch = ""
+                                        viewModel.openSubfolder(folder)
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Rounded.Folder, contentDescription = null, tint = Color(0xFF34A853))
@@ -484,11 +695,26 @@ fun GDriveDashboardScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text(
-                                        text = stringResource(R.string.gdrive_use_this_folder),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
+                                    FilledTonalButton(
+                                        onClick = {
+                                            viewModel.selectFolder(folder) { showFolderSheet = false }
+                                        },
+                                        enabled = !state.isSyncing,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.gdrive_use_this_folder),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }

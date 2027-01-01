@@ -1,8 +1,12 @@
 package com.pixel.player.presentation.viewmodel
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.common.Player
 import androidx.media3.common.C
@@ -23,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +62,8 @@ class PlaybackStateHolder @Inject constructor(
         private const val DURATION_MISMATCH_TOLERANCE_MS = 1500L
         private const val PAUSED_OVERRIDE_MAX_AGE_MS = 4_000L
         private const val SLIDER_TICK_MS = 250L
-        private const val MINIPLAYER_TICK_MS = 1000L
-        private const val BACKGROUND_TICK_MS = 3000L
+        private const val MINIPLAYER_TICK_MS = 1_000L
+        private const val IDLE_PAUSED_TICK_MS = 4_000L
         private const val SHUFFLE_TOGGLE_COOLDOWN_MS = 400L
         private const val CONTROLLER_SYNC_TIMEOUT_MS = 2_000L
     }
@@ -619,60 +625,83 @@ class PlaybackStateHolder @Inject constructor(
         stopProgressUpdates()
         progressScope = scope
         progressJob = scope?.launch {
-            combine(_currentPosition.subscriptionCount, isPlayerSliderVisible) { count, _ ->
-                // Restarting when the slider appears shows it at the current position right away.
-                count
-            }.collectLatest { subscriberCount ->
-                if (subscriberCount == 0) return@collectLatest
-                coroutineScope {
-                    while (isActive) {
-                        val tickMs = currentProgressTickMs()
-                        if (!powerManager.isInteractive) {
-                            // Screen is off: pause UI position polling to save battery;
-                            // MusicService/MediaSession updates lockscreen/HyperIsland independently.
-                            delay(tickMs)
-                            continue
-                        }
-                        val controller = activeLocalPlayer()
-                        if (shouldSampleLocalProgress(controller)) {
-                            val visibleSong = _stablePlayerState.value.currentSong
-                            val currentMediaId = controller.currentMediaItem?.mediaId
-                            val hasMediaMismatch = visibleSong?.id != null &&
-                                currentMediaId != null &&
-                                visibleSong.id != currentMediaId
+            val isInteractiveFlow = MutableStateFlow(runCatching { powerManager.isInteractive }.getOrDefault(true))
+            val screenReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    isInteractiveFlow.value = intent.action != Intent.ACTION_SCREEN_OFF
+                }
+            }
+            val registered = runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    screenReceiver,
+                    IntentFilter().apply {
+                        addAction(Intent.ACTION_SCREEN_ON)
+                        addAction(Intent.ACTION_SCREEN_OFF)
+                        addAction(Intent.ACTION_USER_PRESENT)
+                    },
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                true
+            }.getOrDefault(false)
 
-                            if (hasMediaMismatch) {
-                                Timber.tag(TAG).v(
-                                    "Skipping local progress tick due media mismatch (visible=%s, player=%s)",
-                                    visibleSong.id,
-                                    currentMediaId
-                                )
-                                delay(tickMs)
-                                continue
+            try {
+                combine(
+                    _currentPosition.subscriptionCount,
+                    isPlayerSliderVisible,
+                    isInteractiveFlow,
+                    _stablePlayerState.map { it.isPlaying }.distinctUntilChanged()
+                ) { count, _, interactive, playing ->
+                    Triple(count, interactive, playing)
+                }.collectLatest { (subscriberCount, interactive, playing) ->
+                    if (subscriberCount == 0 || !interactive) return@collectLatest
+                    coroutineScope {
+                        while (isActive) {
+                            if (!runCatching { powerManager.isInteractive }.getOrDefault(true)) {
+                                isInteractiveFlow.value = false
+                                return@coroutineScope
                             }
+                            val controller = activeLocalPlayer()
+                            val active = shouldSampleLocalProgress(controller)
+                            if (active) {
+                                val visibleSong = _stablePlayerState.value.currentSong
+                                val currentMediaId = controller.currentMediaItem?.mediaId
+                                val hasMediaMismatch = visibleSong?.id != null &&
+                                    currentMediaId != null &&
+                                    visibleSong.id != currentMediaId
 
-                            val currentPosition = controller.currentPosition.coerceAtLeast(0L)
-                            val duration = resolveDurationForPlaybackState(
-                                song = visibleSong,
-                                reportedDurationMs = controller.duration,
-                                currentPositionMs = currentPosition
-                            )
+                                if (!hasMediaMismatch) {
+                                    val currentPosition = controller.currentPosition.coerceAtLeast(0L)
+                                    val duration = resolveDurationForPlaybackState(
+                                        song = visibleSong,
+                                        reportedDurationMs = controller.duration,
+                                        currentPositionMs = currentPosition
+                                    )
 
-                            val resolvedPosition = resolveUiPosition(currentMediaId, currentPosition)
-                            if (_currentPosition.value != resolvedPosition) {
-                                _currentPosition.value = resolvedPosition
-                            }
+                                    val resolvedPosition = resolveUiPosition(currentMediaId, currentPosition)
+                                    if (_currentPosition.value != resolvedPosition) {
+                                        _currentPosition.value = resolvedPosition
+                                    }
 
-                            _stablePlayerState.update { state ->
-                                if (state.totalDuration == duration) {
-                                    state
-                                } else {
-                                    state.copy(totalDuration = duration)
+                                    _stablePlayerState.update { state ->
+                                        if (state.totalDuration == duration) {
+                                            state
+                                        } else {
+                                            state.copy(totalDuration = duration)
+                                        }
+                                    }
                                 }
+                            } else if (!playing) {
+                                // Paused & idle: zero background polling wakeups until playback resumes.
+                                return@coroutineScope
                             }
+                            delay(if (active) currentProgressTickMs() else IDLE_PAUSED_TICK_MS)
                         }
-                        delay(tickMs)
                     }
+                }
+            } finally {
+                if (registered) {
+                    runCatching { appContext.unregisterReceiver(screenReceiver) }
                 }
             }
         }
@@ -694,7 +723,6 @@ class PlaybackStateHolder @Inject constructor(
     }
 
     private fun currentProgressTickMs(): Long {
-        if (!powerManager.isInteractive) return BACKGROUND_TICK_MS
         return if (isPlayerSliderVisible.value) SLIDER_TICK_MS else MINIPLAYER_TICK_MS
     }
 

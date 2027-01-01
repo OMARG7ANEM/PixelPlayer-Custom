@@ -145,6 +145,8 @@ class TelegramStreamProxy @Inject constructor(
                     }
 
                     val repo = telegramRepository.get()
+                    repo.acquireSessionLease()
+                    try {
                     if (!repo.isReady() && !repo.awaitReady(12_000L)) {
                         call.respond(HttpStatusCode.ServiceUnavailable, "Telegram client not ready")
                         return@get
@@ -209,20 +211,26 @@ class TelegramStreamProxy @Inject constructor(
                                     val buffer = ByteArray(64 * 1024)
                                     var currentPos = requestedStart
                                     var idleTicks = 0
+                                    var downloadCompleted = false
 
                                     while (currentPos <= endInclusive) {
-                                        val latest = repo.getFile(fileId)
-                                        val local = latest?.local
-                                        val availableEnd = if (local?.isDownloadingCompleted == true) {
+                                        val availableEnd = if (downloadCompleted) {
                                             file.length()
                                         } else {
-                                            val dlOffset = local?.downloadOffset ?: 0L
-                                            val dlPrefix = local?.downloadedPrefixSize ?: 0L
-                                            if (currentPos >= dlOffset) dlOffset + dlPrefix else 0L
+                                            val latest = repo.getFile(fileId)
+                                            val local = latest?.local
+                                            if (local?.isDownloadingCompleted == true) {
+                                                downloadCompleted = true
+                                                file.length()
+                                            } else {
+                                                val dlOffset = local?.downloadOffset ?: 0L
+                                                val dlPrefix = local?.downloadedPrefixSize ?: 0L
+                                                if (currentPos >= dlOffset) dlOffset + dlPrefix else 0L
+                                            }
                                         }
 
                                         if (availableEnd <= currentPos) {
-                                            if (local?.isDownloadingCompleted == true) break
+                                            if (downloadCompleted) break
                                             idleTicks++
                                             if (idleTicks % 20 == 0) {
                                                 repo.downloadFile(fileId, priority = 32, offset = currentPos)
@@ -263,6 +271,9 @@ class TelegramStreamProxy @Inject constructor(
                         // Normal disconnect.
                     } catch (e: Exception) {
                         Timber.w(e, "TelegramStreamProxy stream error for fileId=%d", fileId)
+                    }
+                    } finally {
+                        repo.releaseSessionLease()
                     }
                 }
             }

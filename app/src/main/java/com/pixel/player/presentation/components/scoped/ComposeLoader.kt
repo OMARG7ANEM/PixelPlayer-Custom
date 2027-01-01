@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.pixel.player.presentation.utils.LocalPowerSaveMode
+import com.pixel.player.presentation.utils.isDecorativeTick
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -61,7 +62,8 @@ fun rememberSmoothProgress(
     sampleWhilePausedMs: Long = 800L,
     isVisible: Boolean = true,
     playbackSpeedProvider: () -> Float = { 1f },
-    halfRate: Boolean = false
+    halfRate: Boolean = false,
+    targetFrameIntervalMs: Long = 16L
 ): Pair<androidx.compose.runtime.State<Float>, androidx.compose.runtime.State<Long>> {
     // Unused legacy polling args retained for binary/source compatibility; playback progress now
     // extrapolates continuously on display vsync while playing and suspends completely when
@@ -93,7 +95,9 @@ fun rememberSmoothProgress(
     val latestIsVisible by rememberUpdatedState(isVisible)
     val latestIsStarted by rememberUpdatedState(isStarted)
     val latestPlaybackSpeedProvider by rememberUpdatedState(playbackSpeedProvider)
-    val latestHalfRate by rememberUpdatedState(halfRate || isPowerSaveMode)
+    val latestFrameIntervalNanos by rememberUpdatedState(
+        (if (halfRate || isPowerSaveMode) maxOf(targetFrameIntervalMs, 33L) else targetFrameIntervalMs) * 1_000_000L
+    )
 
     val safeUpperBound = totalDuration.coerceAtLeast(0L)
     val safeDuration = totalDuration.coerceAtLeast(1L)
@@ -172,7 +176,7 @@ fun rememberSmoothProgress(
 
                 isClockOwned = true
                 var lastFrameNanos = Long.MIN_VALUE
-                var skipNextVsync = false
+                var lastEmitNanos = Long.MIN_VALUE
                 pace = 1.0
                 while (
                     isActive &&
@@ -181,13 +185,21 @@ fun rememberSmoothProgress(
                             return@withFrameNanos false
                         }
 
-                        if (latestHalfRate) {
-                            val skip = skipNextVsync
-                            skipNextVsync = !skipNextVsync
-                            if (skip) return@withFrameNanos true
-                        } else {
-                            skipNextVsync = false
+                        // Align to the shared 60 fps decorative vsync schedule first so WavyProgressTrack
+                        // and rememberSmoothProgress never fire on alternating vsyncs (which would keep
+                        // 120/144 Hz LTPO screens locked at max refresh rate), then apply slower pacing
+                        // for Power Save (30 fps) or the miniplayer (20 fps).
+                        if (!isDecorativeTick(frameNanos)) {
+                            return@withFrameNanos true
                         }
+                        val minInterval = latestFrameIntervalNanos
+                        if (minInterval > 17_000_000L &&
+                            lastEmitNanos != Long.MIN_VALUE &&
+                            frameNanos - lastEmitNanos < minInterval - 2_000_000L
+                        ) {
+                            return@withFrameNanos true
+                        }
+                        lastEmitNanos = frameNanos
 
                         val reported = latestPositionProvider().coerceIn(0L, safeUpperBound)
                         if (reported != lastReportedMs) {
@@ -212,7 +224,7 @@ fun rememberSmoothProgress(
                         lastFrameNanos = frameNanos
 
                         val nextFraction = (exactMs / safeDuration.toDouble()).toFloat().coerceIn(0f, 1f)
-                        if (nextFraction != sampledFraction) {
+                        if (abs(nextFraction - sampledFraction) >= 0.00015f || nextFraction == 0f || nextFraction == 1f) {
                             sampledFraction = nextFraction
                         }
                         val nextPosition = exactMs.toLong()

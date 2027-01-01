@@ -25,7 +25,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.util.fastCoerceIn
-import com.pixel.player.presentation.utils.rememberDisplayLoopingPhase
+import com.pixel.player.presentation.utils.rememberLoopingPhase
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -77,7 +77,7 @@ internal fun WavyProgressTrack(
     }
 
     val hasWave by remember { derivedStateOf { amplitude.value > 0f } }
-    val phase = rememberDisplayLoopingPhase(
+    val phase = rememberLoopingPhase(
         running = hasWave,
         periodMillis = (wavelength / waveSpeed * 1000f).roundToInt(),
     )
