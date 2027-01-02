@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,11 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,10 +43,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,6 +67,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.pixel.player.BuildConfig
 import com.pixel.player.R
 import com.pixel.player.data.gdrive.GDriveConstants
 import com.pixel.player.data.gdrive.GDriveRepository
@@ -284,6 +293,9 @@ private fun GDriveLoginScreen(
     var sharedTitle by rememberSaveable { mutableStateOf("") }
     var clientId by rememberSaveable { mutableStateOf(state.initialClientId) }
     var clientSecret by rememberSaveable { mutableStateOf(state.initialClientSecret) }
+    val hasBuiltInClientId = BuildConfig.GDRIVE_CLIENT_ID.isNotBlank()
+    var showAdvancedOAuth by rememberSaveable { mutableStateOf(false) }
+    var showSetupGuide by rememberSaveable { mutableStateOf(false) }
 
     val drivePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -347,7 +359,7 @@ private fun GDriveLoginScreen(
                 }
             }
 
-            // 1. 1-Tap Quick Import from Google Drive App (Zero Setup)
+            // 1. Easiest & Safest: 1-Tap Pick directly from your signed-in Google Drive App
             Card(
                 shape = appCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -357,6 +369,35 @@ private fun GDriveLoginScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF34A853).copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = Color(0xFF34A853),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.gdrive_badge_easiest_safe),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = RoundedSans,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF34A853)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = stringResource(R.string.gdrive_connect_quick_import),
                         style = MaterialTheme.typography.titleMedium,
@@ -368,6 +409,11 @@ private fun GDriveLoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = stringResource(R.string.gdrive_connect_quick_import_steps),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    )
                     Button(
                         onClick = {
                             drivePickerLauncher.launch(
@@ -378,16 +424,16 @@ private fun GDriveLoginScreen(
                         shape = appCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.gdrive_connect_quick_import), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.gdrive_connect_open_picker), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // 2. Direct Shared Google Drive File Link (Zero Setup)
+            // 2. Direct Shared Google Drive File or Folder Link (Zero Setup)
             Card(
                 shape = appCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -445,7 +491,7 @@ private fun GDriveLoginScreen(
                 }
             }
 
-            // 3. Full Google Drive Folder Sync via OAuth2 PKCE (No Play Services required)
+            // 3. Full Google Drive Folder Auto-Sync via Private Google OAuth2 (1-Tap when configured)
             Card(
                 shape = appCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -462,56 +508,149 @@ private fun GDriveLoginScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = stringResource(R.string.gdrive_connect_oauth_desc),
+                        text = if (hasBuiltInClientId) {
+                            stringResource(R.string.gdrive_connect_oauth_ready_desc)
+                        } else {
+                            stringResource(R.string.gdrive_connect_oauth_desc)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
-                        value = clientId,
-                        onValueChange = { clientId = it },
-                        label = { Text(stringResource(R.string.gdrive_connect_client_id_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = clientSecret,
-                        onValueChange = { clientSecret = it },
-                        label = { Text(stringResource(R.string.gdrive_connect_client_secret_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            viewModel.startOAuthPkce(
-                                clientId = clientId,
-                                clientSecret = clientSecret,
-                                openBrowser = { uri ->
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                                },
-                                onConnected = {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.gdrive_toast_connected),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onClose()
-                                }
-                            )
-                        },
-                        enabled = clientId.isNotBlank() && !state.isBusy,
-                        shape = appCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        if (state.isBusy) {
-                            LoadingIndicator(modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                        } else {
-                            Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+
+                    if (hasBuiltInClientId && !showAdvancedOAuth) {
+                        Button(
+                            onClick = {
+                                viewModel.startOAuthPkce(
+                                    clientId = clientId.ifBlank { BuildConfig.GDRIVE_CLIENT_ID },
+                                    clientSecret = clientSecret,
+                                    openBrowser = { uri ->
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                    },
+                                    onConnected = {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.gdrive_toast_connected),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onClose()
+                                    }
+                                )
+                            },
+                            enabled = !state.isBusy,
+                            shape = appCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                        ) {
+                            if (state.isBusy) {
+                                LoadingIndicator(modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(R.string.gdrive_connect_sign_in_google), fontWeight = FontWeight.SemiBold)
                         }
-                        Text(stringResource(R.string.gdrive_connect_sign_in_google), fontWeight = FontWeight.SemiBold)
+                    } else {
+                        TextButton(
+                            onClick = { showSetupGuide = !showSetupGuide },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.gdrive_connect_oauth_guide_toggle),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showSetupGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showSetupGuide) {
+                            Surface(
+                                shape = appCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.gdrive_connect_oauth_guide_steps),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse("https://console.cloud.google.com/apis/credentials")
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        shape = appCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(stringResource(R.string.gdrive_open_cloud_console))
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = clientId,
+                            onValueChange = { clientId = it },
+                            label = { Text(stringResource(R.string.gdrive_connect_client_id_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = clientSecret,
+                            onValueChange = { clientSecret = it },
+                            label = { Text(stringResource(R.string.gdrive_connect_client_secret_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.startOAuthPkce(
+                                    clientId = clientId,
+                                    clientSecret = clientSecret,
+                                    openBrowser = { uri ->
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                    },
+                                    onConnected = {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.gdrive_toast_connected),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onClose()
+                                    }
+                                )
+                            },
+                            enabled = clientId.isNotBlank() && !state.isBusy,
+                            shape = appCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            if (state.isBusy) {
+                                LoadingIndicator(modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(R.string.gdrive_connect_sign_in_google), fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

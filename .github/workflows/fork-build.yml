@@ -84,13 +84,19 @@ jobs:
       - name: Build unsigned release APKs
         env:
           INCLUDE_UNIVERSAL: ${{ github.event_name != 'workflow_dispatch' || inputs.include_universal }}
-        run: >
-          ./gradlew :app:assembleRelease
-          -Ppixelplayer.enableAbiSplits=true
-          -Ppixelplayer.includeUniversalApk=${INCLUDE_UNIVERSAL}
-          -Ppixelplayer.disableReleaseSigning=true
-          -PAPP_VERSION_NAME=${{ steps.version.outputs.name }}
-          -PAPP_VERSION_CODE=${{ steps.version.outputs.code }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+        run: |
+          EXTRA_ARGS=""
+          if [ -n "$GDRIVE_CLIENT_ID" ]; then
+            EXTRA_ARGS="-PGDRIVE_CLIENT_ID=${GDRIVE_CLIENT_ID}"
+          fi
+          ./gradlew :app:assembleRelease \
+            -Ppixelplayer.enableAbiSplits=true \
+            -Ppixelplayer.includeUniversalApk=${INCLUDE_UNIVERSAL} \
+            -Ppixelplayer.disableReleaseSigning=true \
+            -PAPP_VERSION_NAME=${{ steps.version.outputs.name }} \
+            -PAPP_VERSION_CODE=${{ steps.version.outputs.code }} \
+            $EXTRA_ARGS
 
       - name: Verify Glance widget R8 mapping invariant
         run: |

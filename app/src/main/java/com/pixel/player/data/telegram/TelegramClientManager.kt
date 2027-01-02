@@ -1,6 +1,8 @@
 package com.pixel.player.data.telegram
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import com.pixel.player.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -37,10 +39,11 @@ class TdlibRequestException(
  * - Never loads `libtdjni.so` or opens a network socket until Telegram UI or playback is actually used.
  * - Keeps `useMessageDatabase = false` and `online = false` so TDLib never mirrors unrelated group
  *   chats or holds presence heartbeats.
- * - Tracks active usage leases ([acquireLease]/[releaseLease]): after [IDLE_OFFLINE_DELAY_MS]
- *   with zero active leases, switches TDLib to `NetworkTypeNone` (0 radio/TCP wakeups), and after
- *   [IDLE_CLOSE_DELAY_MS] closes the native client completely (0 native threads/RAM), waking
- *   transparently on the next Telegram request.
+ * - Tracks both authorization AND network connection state ([TdApi.UpdateConnectionState]) so
+ *   requests never fire prematurely while TDLib is still waking from offline hibernation.
+ * - Reference-counted leases ([acquireLease]/[releaseLease]) keep TDLib warm across consecutive
+ *   tracks during active listening, switch to `NetworkTypeNone` after [IDLE_OFFLINE_DELAY_MS] of
+ *   inactivity, and fully close the native client after [IDLE_CLOSE_DELAY_MS] (0% idle battery).
  */
 @Singleton
 class TelegramClientManager @Inject constructor(
@@ -68,15 +71,19 @@ class TelegramClientManager @Inject constructor(
     private var recreateClientAfterClose = false
 
     private val activeLeases = AtomicInteger(0)
+    private val sessionGen = AtomicInteger(0)
     private var idleHibernateJob: Job? = null
 
     private val _authorizationState = MutableStateFlow<TdApi.AuthorizationState?>(null)
     val authorizationState: StateFlow<TdApi.AuthorizationState?> = _authorizationState.asStateFlow()
 
+    private val _connectionState = MutableStateFlow<TdApi.ConnectionState?>(null)
+    val connectionState: StateFlow<TdApi.ConnectionState?> = _connectionState.asStateFlow()
+
     private val _isLoggedIn = MutableStateFlow(metaPrefs.getBoolean(KEY_LOGGED_IN, false))
     val isLoggedInFlow: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
-    private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 64)
+    private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 128)
     val updates = _updates.asSharedFlow()
 
     private val _errors = MutableSharedFlow<TdApi.Error>(extraBufferCapacity = 16)
@@ -84,6 +91,8 @@ class TelegramClientManager @Inject constructor(
 
     val savedAccountLabel: String?
         get() = metaPrefs.getString(KEY_ACCOUNT_LABEL, null)?.takeIf { it.isNotBlank() }
+
+    fun currentSessionGeneration(): Int = sessionGen.get()
 
     fun saveAccountLabel(label: String?) {
         metaPrefs.edit().putString(KEY_ACCOUNT_LABEL, label).apply()
@@ -96,6 +105,7 @@ class TelegramClientManager @Inject constructor(
     private val updateHandler = Client.ResultHandler { update ->
         when (update) {
             is TdApi.UpdateAuthorizationState -> onAuthorizationStateUpdated(update.authorizationState)
+            is TdApi.UpdateConnectionState -> _connectionState.value = update.state
             is TdApi.UpdateFile -> _updates.tryEmit(update)
             is TdApi.Error -> reportTdError(update)
             else -> Unit
@@ -152,11 +162,25 @@ class TelegramClientManager @Inject constructor(
         }
     }
 
+    private fun activeNetworkType(): TdApi.NetworkType {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return TdApi.NetworkTypeOther()
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            ?: return TdApi.NetworkTypeOther()
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TdApi.NetworkTypeWiFi()
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TdApi.NetworkTypeMobile()
+            else -> TdApi.NetworkTypeOther()
+        }
+    }
+
     private fun wakeNetworkIfNeeded() {
-        if (!networkHibernated) return
         val c = client ?: return
+        val needsWake = networkHibernated || _connectionState.value is TdApi.ConnectionStateWaitingForNetwork
+        if (!needsWake) return
         networkHibernated = false
-        runCatching { c.send(TdApi.SetNetworkType(TdApi.NetworkTypeOther()), defaultHandler) }
+        runCatching { c.send(TdApi.SetNetworkType(activeNetworkType()), defaultHandler) }
     }
 
     private fun loadNativeIfNeeded(): Boolean {
@@ -196,6 +220,8 @@ class TelegramClientManager @Inject constructor(
         isClosing = false
         loggedOutExplicitly = false
         _authorizationState.value = null
+        _connectionState.value = null
+        sessionGen.incrementAndGet()
         client = Client.create(updateHandler, null, null)
         if (client != null && activeLeases.get() == 0) {
             scheduleIdleHibernate()
@@ -232,6 +258,8 @@ class TelegramClientManager @Inject constructor(
             is TdApi.AuthorizationStateReady -> {
                 metaPrefs.edit().putBoolean(KEY_LOGGED_IN, true).apply()
                 _isLoggedIn.value = true
+                // Ensure TDLib knows the active network type immediately on startup/wakeup.
+                client?.send(TdApi.SetNetworkType(activeNetworkType()), defaultHandler)
                 // Battery-friendly options: never keep presence online or compute top-chat rankings.
                 client?.send(TdApi.SetOption("online", TdApi.OptionValueBoolean(false)), defaultHandler)
                 client?.send(TdApi.SetOption("disable_top_chats", TdApi.OptionValueBoolean(true)), defaultHandler)
@@ -247,6 +275,7 @@ class TelegramClientManager @Inject constructor(
                     client = null
                     networkHibernated = false
                     isClosing = false
+                    _connectionState.value = null
                     val recreate = !loggedOutExplicitly && (recreateClientAfterClose || activeLeases.get() > 0)
                     recreateClientAfterClose = false
                     loggedOutExplicitly = false
@@ -283,6 +312,7 @@ class TelegramClientManager @Inject constructor(
                 }
             }
         }
+        wakeNetworkIfNeeded()
         return suspendCancellableCoroutine { continuation ->
             val localClient = client
             if (localClient == null) {
@@ -332,12 +362,25 @@ class TelegramClientManager @Inject constructor(
         }
     }
 
+    /**
+     * Waits for BOTH TDLib authorization AND an active server connection (`ConnectionStateReady`)
+     * so media downloads and `GetMessage` never fire while TDLib is still waking from offline mode.
+     */
+    suspend fun awaitConnected(timeoutMs: Long = 20_000L): Boolean {
+        if (!awaitReady(timeoutMs)) return false
+        wakeNetworkIfNeeded()
+        if (_connectionState.value is TdApi.ConnectionStateReady) return true
+        return withTimeoutOrNull(minOf(timeoutMs, 12_000L)) {
+            connectionState.first { it is TdApi.ConnectionStateReady }
+        } != null || isReady()
+    }
+
     private companion object {
         const val KEY_LOGGED_IN = "logged_in"
         const val KEY_ACCOUNT_LABEL = "account_label"
-        /** Drop TDLib persistent socket 20s after last Telegram UI/stream activity. */
-        const val IDLE_OFFLINE_DELAY_MS = 20_000L
-        /** Shut down native TDLib client 90s after last activity (0 idle RAM/CPU). */
-        const val IDLE_CLOSE_DELAY_MS = 90_000L
+        /** Stay warm across consecutive songs (90s), then drop socket for 0 background radio wakeups. */
+        const val IDLE_OFFLINE_DELAY_MS = 90_000L
+        /** Shut down native TDLib client after 5 min of inactivity (0 idle RAM/CPU). */
+        const val IDLE_CLOSE_DELAY_MS = 300_000L
     }
 }

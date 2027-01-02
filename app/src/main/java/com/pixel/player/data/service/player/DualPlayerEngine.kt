@@ -2027,6 +2027,13 @@ class DualPlayerEngine @Inject constructor(
             } else {
                 null
             }
+            "telegram" -> if (telegramProxyCreated) {
+                telegramStreamProxyProvider.get()
+                    .takeIf { it.isReady() }
+                    ?.resolveReadyTelegramUri(uriString)
+            } else {
+                null
+            }
             "gdrive" -> if (gDriveProxyCreated) {
                 gDriveStreamProxyProvider.get()
                     .takeIf { it.isReady() }

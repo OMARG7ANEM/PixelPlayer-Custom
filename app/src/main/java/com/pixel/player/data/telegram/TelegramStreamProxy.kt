@@ -33,16 +33,24 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.drinkless.tdlib.TdApi
 import timber.log.Timber
 
 /**
  * Token-authenticated local Ktor CIO proxy for progressive `telegram://chatId/messageId` streaming.
- * Supports HTTP Range seeking while TDLib streams audio chunks progressively on demand.
+ *
+ * Key reliability guarantees:
+ * - Routes carry `(chatId, messageId)` directly so expired Telegram `file_reference`s or hibernated
+ *   TDLib sessions refresh cleanly via `GetMessage` on the fly with zero manual retry.
+ * - Waits up to 25s via `UpdateFile` events until the first audio bytes land on disk before
+ *   sending HTTP headers, eliminating premature 502/504 errors during Media DC negotiation.
+ * - Plays already-cached Telegram audio files instantly even while offline.
  */
 @Singleton
 class TelegramStreamProxy @Inject constructor(
@@ -76,15 +84,20 @@ class TelegramStreamProxy @Inject constructor(
         return withTimeoutOrNull(timeoutMs) { running.first { it != null } } != null
     }
 
-    suspend fun resolveTelegramUri(uriString: String): String? {
+    /** Synchronously maps `telegram://<chatId>/<messageId>` to the running local proxy URL. */
+    fun resolveReadyTelegramUri(uriString: String): String? {
         val server = running.value ?: return null
-        val (fileId, knownSize) = telegramRepository.get().resolveTelegramUri(uriString) ?: return null
-        if (!CloudStreamSecurity.validateTelegramFileId(fileId)) return null
-        val safeSize = knownSize.coerceIn(0L, CloudStreamSecurity.MAX_STREAM_CONTENT_LENGTH_BYTES)
-        return "http://127.0.0.1:${server.port}/telegram/$fileId?size=$safeSize&t=${server.token}"
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "telegram") return null
+        val chatId = uri.host?.toLongOrNull() ?: return null
+        val messageId = uri.pathSegments.firstOrNull()?.toLongOrNull() ?: return null
+        return "http://127.0.0.1:${server.port}/telegram/$chatId/$messageId?t=${server.token}"
     }
 
-    fun resolveReadyTelegramUri(uriString: String): String? = null
+    suspend fun resolveTelegramUri(uriString: String): String? {
+        if (!isReady() && !ensureReady(10_000L)) return null
+        return resolveReadyTelegramUri(uriString)
+    }
 
     fun stop() {
         val stopped = synchronized(lifecycleLock) {
@@ -128,14 +141,15 @@ class TelegramStreamProxy @Inject constructor(
         return embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(HttpRequestLifecycle) { cancelCallOnClose = true }
             routing {
-                get("/telegram/{fileId}") {
+                get("/telegram/{chatId}/{messageId}") {
                     if (!isAuthorized(call.request.queryParameters["t"], token)) {
                         call.respond(HttpStatusCode.NotFound, "Not found")
                         return@get
                     }
-                    val fileId = call.parameters["fileId"]?.toIntOrNull()
-                    if (fileId == null || !CloudStreamSecurity.validateTelegramFileId(fileId)) {
-                        call.respond(HttpStatusCode.BadRequest, "Invalid File ID")
+                    val chatId = call.parameters["chatId"]?.toLongOrNull()
+                    val messageId = call.parameters["messageId"]?.toLongOrNull()
+                    if (chatId == null || messageId == null || messageId <= 0L) {
+                        call.respond(HttpStatusCode.BadRequest, "Invalid Telegram track ID")
                         return@get
                     }
                     val rangeValidation = CloudStreamSecurity.validateRangeHeader(call.request.headers["Range"])
@@ -147,131 +161,162 @@ class TelegramStreamProxy @Inject constructor(
                     val repo = telegramRepository.get()
                     repo.acquireSessionLease()
                     try {
-                    if (!repo.isReady() && !repo.awaitReady(12_000L)) {
-                        call.respond(HttpStatusCode.ServiceUnavailable, "Telegram client not ready")
-                        return@get
-                    }
+                        val requestedStart = rangeValidation.startInclusive ?: 0L
 
-                    val requestedStart = rangeValidation.startInclusive ?: 0L
-                    var fileInfo = repo.downloadFile(fileId, priority = 32, offset = requestedStart)
-                    var pathWaits = 0
-                    while (fileInfo?.local?.path.isNullOrEmpty() && pathWaits < 60) {
-                        delay(50L)
-                        fileInfo = repo.getFile(fileId)
-                        pathWaits++
-                    }
+                        // 1. Resolve file (offline cache hit OR connected fresh GetMessage).
+                        var resolved = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = false)
+                        if (resolved == null || !CloudStreamSecurity.validateTelegramFileId(resolved.fileId)) {
+                            call.respond(HttpStatusCode.ServiceUnavailable, "Telegram track not ready")
+                            return@get
+                        }
 
-                    val path = fileInfo?.local?.path
-                    if (path.isNullOrEmpty()) {
-                        call.respond(HttpStatusCode.BadGateway, "Telegram file unavailable")
-                        return@get
-                    }
+                        var activeFileId = resolved.fileId
+                        var fileInfo: TdApi.File? = null
 
-                    val knownSize = call.request.queryParameters["size"]?.toLongOrNull()
-                        ?.takeIf { it in 1L..CloudStreamSecurity.MAX_STREAM_CONTENT_LENGTH_BYTES } ?: 0L
-                    val totalSize = maxOf(fileInfo?.expectedSize ?: 0L, fileInfo?.size ?: 0L, knownSize)
-                    val file = File(path)
-
-                    var existWaits = 0
-                    while (!file.exists() && existWaits < 160) {
-                        delay(50L)
-                        existWaits++
-                    }
-                    if (!file.exists()) {
-                        call.respond(HttpStatusCode.GatewayTimeout, "Telegram download timeout")
-                        return@get
-                    }
-
-                    val endInclusive = when {
-                        totalSize > 0L -> (rangeValidation.endInclusive ?: (totalSize - 1L)).coerceAtMost(totalSize - 1L)
-                        else -> Long.MAX_VALUE
-                    }
-                    if (totalSize > 0L && requestedStart >= totalSize) {
-                        call.response.header("Content-Range", "bytes */$totalSize")
-                        call.respond(HttpStatusCode(416, "Range Not Satisfiable"), "Past end")
-                        return@get
-                    }
-
-                    val contentLength = if (totalSize > 0L) (endInclusive - requestedStart + 1L) else null
-                    val isPartial = rangeValidation.startInclusive != null || rangeValidation.endInclusive != null
-                    call.response.header("Accept-Ranges", "bytes")
-                    if (isPartial && totalSize > 0L) {
-                        call.response.header("Content-Range", "bytes $requestedStart-$endInclusive/$totalSize")
-                    }
-
-                    val status = if (isPartial && totalSize > 0L) HttpStatusCode.PartialContent else HttpStatusCode.OK
-                    try {
-                        call.respondBytesWriter(
-                            contentType = ContentType.Audio.Any,
-                            status = status,
-                            contentLength = contentLength
-                        ) {
-                            withContext(Dispatchers.IO) {
-                                RandomAccessFile(file, "r").use { raf ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var currentPos = requestedStart
-                                    var idleTicks = 0
-                                    var downloadCompleted = false
-
-                                    while (currentPos <= endInclusive) {
-                                        val availableEnd = if (downloadCompleted) {
-                                            file.length()
-                                        } else {
-                                            val latest = repo.getFile(fileId)
-                                            val local = latest?.local
-                                            if (local?.isDownloadingCompleted == true) {
-                                                downloadCompleted = true
-                                                file.length()
-                                            } else {
-                                                val dlOffset = local?.downloadOffset ?: 0L
-                                                val dlPrefix = local?.downloadedPrefixSize ?: 0L
-                                                if (currentPos >= dlOffset) dlOffset + dlPrefix else 0L
-                                            }
-                                        }
-
-                                        if (availableEnd <= currentPos) {
-                                            if (downloadCompleted) break
-                                            idleTicks++
-                                            if (idleTicks % 20 == 0) {
-                                                repo.downloadFile(fileId, priority = 32, offset = currentPos)
-                                            }
-                                            if (idleTicks > 300) break
-                                            delay(50L)
-                                            continue
-                                        }
-
-                                        idleTicks = 0
-                                        val remainingInRange = if (endInclusive == Long.MAX_VALUE) {
-                                            Long.MAX_VALUE
-                                        } else {
-                                            endInclusive - currentPos + 1L
-                                        }
-                                        val availableBytes = availableEnd - currentPos
-                                        val toRead = min(buffer.size.toLong(), min(remainingInRange, availableBytes)).toInt()
-                                        if (toRead <= 0) break
-
-                                        raf.seek(currentPos)
-                                        val read = raf.read(buffer, 0, toRead)
-                                        if (read <= 0) {
-                                            delay(20L)
-                                            continue
-                                        }
-                                        writeFully(buffer, 0, read)
-                                        flush()
-                                        currentPos += read
-                                    }
+                        // 2. If not already completed on disk, wait up to 25s for TDLib to connect
+                        // to Media DC and write the first audio bytes; if that fails (e.g. expired
+                        // file_reference), force-refresh GetMessage once and retry cleanly.
+                        if (resolved.isCompleted && !resolved.localPath.isNullOrBlank() && File(resolved.localPath).exists()) {
+                            fileInfo = repo.getFile(activeFileId)
+                        } else {
+                            fileInfo = repo.awaitFirstFileBytes(activeFileId, offset = requestedStart, timeoutMs = 25_000L)
+                            if (fileInfo == null) {
+                                val refreshed = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = true)
+                                if (refreshed != null && CloudStreamSecurity.validateTelegramFileId(refreshed.fileId)) {
+                                    resolved = refreshed
+                                    activeFileId = refreshed.fileId
+                                    fileInfo = repo.awaitFirstFileBytes(activeFileId, offset = requestedStart, timeoutMs = 25_000L)
                                 }
                             }
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: ClosedByteChannelException) {
-                        // Normal disconnect when seeking or skipping tracks.
-                    } catch (_: ChannelWriteException) {
-                        // Normal disconnect.
-                    } catch (e: Exception) {
-                        Timber.w(e, "TelegramStreamProxy stream error for fileId=%d", fileId)
-                    }
+
+                        val path = fileInfo?.local?.path?.takeIf { it.isNotBlank() } ?: resolved.localPath
+                        if (path.isNullOrBlank()) {
+                            call.respond(HttpStatusCode.BadGateway, "Telegram audio temporarily unavailable")
+                            return@get
+                        }
+                        val file = File(path)
+                        if (!file.exists()) {
+                            call.respond(HttpStatusCode.GatewayTimeout, "Telegram download timed out")
+                            return@get
+                        }
+
+                        val isAlreadyComplete = fileInfo?.local?.isDownloadingCompleted == true || resolved.isCompleted
+                        // Only advertise an exact HTTP Content-Length when TDLib knows the exact
+                        // file size (or download is complete on disk); using approximate expectedSize
+                        // as Content-Length could cause EOF mismatch at the end of a track.
+                        val exactSize = when {
+                            isAlreadyComplete && file.length() > 0L -> file.length()
+                            (fileInfo?.size ?: 0L) > 0L -> fileInfo!!.size
+                            resolved.fileSize > 0L && isAlreadyComplete -> resolved.fileSize
+                            else -> 0L
+                        }
+                        val totalSize = exactSize
+
+                        val endInclusive = when {
+                            totalSize > 0L -> (rangeValidation.endInclusive ?: (totalSize - 1L)).coerceAtMost(totalSize - 1L)
+                            else -> Long.MAX_VALUE
+                        }
+                        if (totalSize > 0L && requestedStart >= totalSize) {
+                            call.response.header("Content-Range", "bytes */$totalSize")
+                            call.respond(HttpStatusCode(416, "Range Not Satisfiable"), "Past end")
+                            return@get
+                        }
+
+                        val contentLength = if (totalSize > 0L) (endInclusive - requestedStart + 1L) else null
+                        val isPartial = rangeValidation.startInclusive != null || rangeValidation.endInclusive != null
+                        call.response.header("Accept-Ranges", "bytes")
+                        if (isPartial && totalSize > 0L) {
+                            call.response.header("Content-Range", "bytes $requestedStart-$endInclusive/$totalSize")
+                        }
+
+                        val status = if (isPartial && totalSize > 0L) HttpStatusCode.PartialContent else HttpStatusCode.OK
+                        val streamStartPos = if (status == HttpStatusCode.PartialContent) requestedStart else 0L
+                        try {
+                            call.respondBytesWriter(
+                                contentType = ContentType.Audio.Any,
+                                status = status,
+                                contentLength = contentLength
+                            ) {
+                                withContext(Dispatchers.IO) {
+                                    RandomAccessFile(file, "r").use { raf ->
+                                        val buffer = ByteArray(64 * 1024)
+                                        var currentPos = streamStartPos
+                                        var downloadCompleted = isAlreadyComplete
+                                        var stallStartMs = 0L
+
+                                        while (currentPos <= endInclusive) {
+                                            val availableEnd = if (downloadCompleted) {
+                                                file.length()
+                                            } else {
+                                                val latest = repo.getFile(activeFileId)
+                                                val local = latest?.local
+                                                if (local?.isDownloadingCompleted == true) {
+                                                    downloadCompleted = true
+                                                    file.length()
+                                                } else {
+                                                    val dlOffset = local?.downloadOffset ?: 0L
+                                                    val dlPrefix = local?.downloadedPrefixSize ?: 0L
+                                                    val tdAvail = if (currentPos >= dlOffset) dlOffset + dlPrefix else 0L
+                                                    min(tdAvail, file.length())
+                                                }
+                                            }
+
+                                            if (availableEnd <= currentPos) {
+                                                if (downloadCompleted) break
+                                                val now = System.currentTimeMillis()
+                                                if (stallStartMs == 0L) stallStartMs = now
+                                                val stalledMs = now - stallStartMs
+                                                if (stalledMs > 45_000L) break
+
+                                                // Wait cleanly for TDLib's next UpdateFile event instead of tight polling.
+                                                val update = withTimeoutOrNull(400L) {
+                                                    repo.updates.filterIsInstance<TdApi.UpdateFile>()
+                                                        .first { it.file.id == activeFileId }
+                                                        .file
+                                                }
+                                                if (update?.local?.isDownloadingActive == false &&
+                                                    update.local.isDownloadingCompleted == false
+                                                ) {
+                                                    repo.downloadFile(activeFileId, priority = 32, offset = currentPos)
+                                                } else if (stalledMs > 2_000L && stalledMs % 2_000L < 450L) {
+                                                    repo.downloadFile(activeFileId, priority = 32, offset = currentPos)
+                                                }
+                                                continue
+                                            }
+
+                                            stallStartMs = 0L
+                                            val remainingInRange = if (endInclusive == Long.MAX_VALUE) {
+                                                Long.MAX_VALUE
+                                            } else {
+                                                endInclusive - currentPos + 1L
+                                            }
+                                            val availableBytes = availableEnd - currentPos
+                                            val toRead = min(buffer.size.toLong(), min(remainingInRange, availableBytes)).toInt()
+                                            if (toRead <= 0) break
+
+                                            raf.seek(currentPos)
+                                            val read = raf.read(buffer, 0, toRead)
+                                            if (read <= 0) {
+                                                delay(25L)
+                                                continue
+                                            }
+                                            writeFully(buffer, 0, read)
+                                            flush()
+                                            currentPos += read
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: ClosedByteChannelException) {
+                            // Normal disconnect when seeking or skipping tracks.
+                        } catch (_: ChannelWriteException) {
+                            // Normal disconnect.
+                        } catch (e: Exception) {
+                            Timber.w(e, "TelegramStreamProxy stream error for chat=%d msg=%d", chatId, messageId)
+                        }
                     } finally {
                         repo.releaseSessionLease()
                     }
@@ -284,12 +329,12 @@ class TelegramStreamProxy @Inject constructor(
         val bytes = ByteArray(16)
         SecureRandom().nextBytes(bytes)
         val hex = "0123456789abcdef"
-        return buildString(32) {
-            for (b in bytes) {
-                val v = b.toInt() and 0xFF
-                append(hex[v ushr 4]).append(hex[v and 0x0F])
-            }
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            sb.append(hex[v ushr 4]).append(hex[v and 0x0F])
         }
+        return sb.toString()
     }
 
     private fun isAuthorized(provided: String?, expected: String): Boolean =

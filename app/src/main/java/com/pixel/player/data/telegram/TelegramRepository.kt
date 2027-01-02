@@ -54,6 +54,13 @@ data class TelegramChatSummary(
     val isArchived: Boolean = false
 )
 
+data class ResolvedTelegramFile(
+    val fileId: Int,
+    val fileSize: Long,
+    val localPath: String? = null,
+    val isCompleted: Boolean = false
+)
+
 @Singleton
 class TelegramRepository @Inject constructor(
     private val clientManager: TelegramClientManager,
@@ -72,6 +79,17 @@ class TelegramRepository @Inject constructor(
 
     private val uriResolutionCache = ConcurrentHashMap<String, Pair<Int, Long>>()
 
+    @Volatile
+    private var cachedSessionGen: Int = -1
+
+    private fun clearCacheIfSessionChanged() {
+        val gen = clientManager.currentSessionGeneration()
+        if (gen != cachedSessionGen) {
+            cachedSessionGen = gen
+            uriResolutionCache.clear()
+        }
+    }
+
     fun acquireSessionLease() = clientManager.acquireLease()
 
     fun releaseSessionLease() = clientManager.releaseLease()
@@ -81,6 +99,8 @@ class TelegramRepository @Inject constructor(
     fun isReady(): Boolean = clientManager.isReady()
 
     suspend fun awaitReady(timeoutMs: Long = 20_000L): Boolean = clientManager.awaitReady(timeoutMs)
+
+    suspend fun awaitConnected(timeoutMs: Long = 20_000L): Boolean = clientManager.awaitConnected(timeoutMs)
 
     fun observeChannels(): Flow<List<TelegramChannelEntity>> = telegramDao.getAllChannels()
 
@@ -475,7 +495,7 @@ class TelegramRepository @Inject constructor(
                     artist = artist,
                     album = channelTitle.ifBlank { "Telegram Cloud" },
                     duration = audio.duration * 1000L,
-                    fileSize = audio.audio.size,
+                    fileSize = audio.audio.size.takeIf { it > 0L } ?: audio.audio.expectedSize,
                     mimeType = audio.mimeType.takeIf { it.isNotBlank() } ?: "audio/mpeg",
                     dateAdded = message.date * 1000L
                 )
@@ -496,7 +516,7 @@ class TelegramRepository @Inject constructor(
                     artist = channelTitle.ifBlank { "Telegram" },
                     album = channelTitle.ifBlank { "Telegram Cloud" },
                     duration = 0L,
-                    fileSize = doc.document.size,
+                    fileSize = doc.document.size.takeIf { it > 0L } ?: doc.document.expectedSize,
                     mimeType = doc.mimeType.takeIf { it.isNotBlank() } ?: "audio/mpeg",
                     dateAdded = message.date * 1000L
                 )
@@ -514,7 +534,7 @@ class TelegramRepository @Inject constructor(
                     artist = channelTitle.ifBlank { "Telegram" },
                     album = channelTitle.ifBlank { "Telegram Cloud" },
                     duration = vn.duration * 1000L,
-                    fileSize = vn.voice.size,
+                    fileSize = vn.voice.size.takeIf { it > 0L } ?: vn.voice.expectedSize,
                     mimeType = vn.mimeType.takeIf { it.isNotBlank() } ?: "audio/ogg",
                     dateAdded = message.date * 1000L
                 )
@@ -603,34 +623,173 @@ class TelegramRepository @Inject constructor(
     }
 
     suspend fun resolveTelegramUri(uriString: String): Pair<Int, Long>? = withContext(Dispatchers.IO) {
-        uriResolutionCache[uriString]?.let { return@withContext it }
         val uri = Uri.parse(uriString)
         if (uri.scheme != "telegram") return@withContext null
         val chatId = uri.host?.toLongOrNull() ?: return@withContext null
         val messageId = uri.pathSegments.firstOrNull()?.toLongOrNull() ?: return@withContext null
+        resolveFreshTelegramFile(chatId, messageId, forceRefresh = false)?.let { it.fileId to it.fileSize }
+    }
+
+    /**
+     * Resolves a Telegram audio message to a live, non-expired TDLib file ID:
+     * 1. Instant offline hit if the file is already 100% cached on disk.
+     * 2. Ensures TDLib is connected AND has loaded the channel (`GetChat` / `LoadChats`) before
+     *    calling `GetMessage(chatId, messageId)` so `file_reference` is always fresh after hibernation.
+     * 3. Falls back to the stored Room DB `fileId` if offline or `GetMessage` transiently fails.
+     */
+    suspend fun resolveFreshTelegramFile(
+        chatId: Long,
+        messageId: Long,
+        forceRefresh: Boolean = false
+    ): ResolvedTelegramFile? = withContext(Dispatchers.IO) {
+        clearCacheIfSessionChanged()
+        val cacheKey = "telegram://$chatId/$messageId"
+        val dbSong = telegramDao.getSongByMessage(chatId, messageId)
 
         clientManager.acquireLease()
         try {
-            if (!awaitReady(15_000L)) return@withContext null
+            if (!awaitReady(18_000L)) return@withContext null
+
+            // Fast path: already completely downloaded on local storage (works even offline!).
+            if (!forceRefresh) {
+                val candidateFileId = uriResolutionCache[cacheKey]?.first ?: dbSong?.fileId
+                if (candidateFileId != null && candidateFileId > 0) {
+                    val existing = getFile(candidateFileId)
+                    val localPath = existing?.local?.path
+                    if (
+                        existing?.local?.isDownloadingCompleted == true &&
+                        !localPath.isNullOrBlank() &&
+                        File(localPath).exists() &&
+                        File(localPath).length() > 0L
+                    ) {
+                        val size = maxOf(existing.size, existing.expectedSize, File(localPath).length())
+                        return@withContext ResolvedTelegramFile(
+                            fileId = existing.id,
+                            fileSize = size,
+                            localPath = localPath,
+                            isCompleted = true
+                        )
+                    }
+                }
+            }
+
+            // Ensure TDLib has an active server connection before querying messages/downloading.
+            awaitConnected(20_000L)
+
+            if (!forceRefresh) {
+                uriResolutionCache[cacheKey]?.let { (cachedId, cachedSize) ->
+                    val probe = getFile(cachedId)
+                    if (probe != null && probe.local.canBeDownloaded) {
+                        val size = maxOf(probe.size, probe.expectedSize, cachedSize)
+                        return@withContext ResolvedTelegramFile(
+                            fileId = probe.id,
+                            fileSize = size,
+                            localPath = probe.local.path.takeIf { it.isNotBlank() },
+                            isCompleted = probe.local.isDownloadingCompleted
+                        )
+                    }
+                }
+            }
+
+            // Ensure TDLib knows this chat's access_hash in the current session (critical after restart
+            // with useMessageDatabase = false).
+            val chatLoaded = runCatching {
+                clientManager.sendRequest<TdApi.Chat>(TdApi.GetChat(chatId))
+                true
+            }.getOrDefault(false)
+            if (!chatLoaded) {
+                loadAllPagesForChatList(TdApi.ChatListMain(), maxBatches = 4, batchSize = 100)
+                loadAllPagesForChatList(TdApi.ChatListArchive(), maxBatches = 2, batchSize = 100)
+                runCatching { clientManager.sendRequest<TdApi.Chat>(TdApi.GetChat(chatId)) }
+            }
+
             val message = getMessage(chatId, messageId)
-            val resolved = when (val content = message?.content) {
-                is TdApi.MessageAudio -> content.audio.audio.id to content.audio.audio.size
-                is TdApi.MessageDocument -> content.document.document.id to content.document.document.size
-                is TdApi.MessageVoiceNote -> content.voiceNote.voice.id to content.voiceNote.voice.size
-                else -> telegramDao.getSongByMessage(chatId, messageId)?.let { it.fileId to it.fileSize }
+            val freshFile: TdApi.File? = when (val content = message?.content) {
+                is TdApi.MessageAudio -> content.audio.audio
+                is TdApi.MessageDocument -> content.document.document
+                is TdApi.MessageVoiceNote -> content.voiceNote.voice
+                else -> null
             }
-            if (resolved != null && resolved.first > 0) {
-                uriResolutionCache[uriString] = resolved
-                telegramDao.updateFileId(chatId, messageId, resolved.first)
+
+            if (freshFile != null && freshFile.id > 0) {
+                val size = maxOf(freshFile.size, freshFile.expectedSize, dbSong?.fileSize ?: 0L)
+                uriResolutionCache[cacheKey] = freshFile.id to size
+                telegramDao.updateFileId(chatId, messageId, freshFile.id)
+                return@withContext ResolvedTelegramFile(
+                    fileId = freshFile.id,
+                    fileSize = size,
+                    localPath = freshFile.local.path.takeIf { it.isNotBlank() },
+                    isCompleted = freshFile.local.isDownloadingCompleted
+                )
             }
-            resolved
+
+            // Fallback to persisted DB fileId (still valid when TDLib's useFileDatabase has it).
+            if (dbSong != null && dbSong.fileId > 0) {
+                val probe = getFile(dbSong.fileId)
+                val size = maxOf(probe?.size ?: 0L, probe?.expectedSize ?: 0L, dbSong.fileSize)
+                return@withContext ResolvedTelegramFile(
+                    fileId = dbSong.fileId,
+                    fileSize = size,
+                    localPath = probe?.local?.path?.takeIf { it.isNotBlank() },
+                    isCompleted = probe?.local?.isDownloadingCompleted == true
+                )
+            }
+
+            null
         } finally {
             clientManager.releaseLease()
         }
     }
 
+    /**
+     * Starts progressive download at [offset] and waits via `UpdateFile` events (up to [timeoutMs])
+     * until TDLib has created the local file and written at least one readable chunk at [offset].
+     * Returns `null` if TDLib rejects the file (so caller can refresh `GetMessage` and retry).
+     */
+    suspend fun awaitFirstFileBytes(
+        fileId: Int,
+        offset: Long,
+        timeoutMs: Long = 25_000L
+    ): TdApi.File? = withContext(Dispatchers.IO) {
+        val started = downloadFile(fileId, priority = 32, offset = offset) ?: return@withContext null
+        if (hasReadableBytesAt(started, offset)) return@withContext started
+
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var latest: TdApi.File = started
+        while (System.currentTimeMillis() < deadline) {
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100L)
+            val updated = withTimeoutOrNull(minOf(remaining, 600L)) {
+                updates.filterIsInstance<TdApi.UpdateFile>()
+                    .first { it.file.id == fileId }
+                    .file
+            } ?: getFile(fileId)
+
+            if (updated != null) {
+                latest = updated
+                if (hasReadableBytesAt(latest, offset)) return@withContext latest
+                if (!latest.local.isDownloadingActive && !latest.local.isDownloadingCompleted) {
+                    // Kick TDLib once more if it dropped the download while waking DC.
+                    downloadFile(fileId, priority = 32, offset = offset)?.let { latest = it }
+                }
+            }
+        }
+        latest.takeIf { hasReadableBytesAt(it, offset) }
+    }
+
+    private fun hasReadableBytesAt(file: TdApi.File, offset: Long): Boolean {
+        val path = file.local.path
+        if (path.isBlank()) return false
+        val localFile = File(path)
+        if (!localFile.exists()) return false
+        if (file.local.isDownloadingCompleted) return localFile.length() > offset || offset == 0L
+        val dlOffset = file.local.downloadOffset
+        val dlPrefix = file.local.downloadedPrefixSize
+        val availableEnd = if (offset >= dlOffset) dlOffset + dlPrefix else 0L
+        return availableEnd > offset && localFile.length() > offset
+    }
+
     suspend fun getMessage(chatId: Long, messageId: Long): TdApi.Message? = runCatching {
-        if (!awaitReady(12_000L)) return null
+        if (!awaitConnected(15_000L)) return null
         clientManager.sendRequest<TdApi.Message>(TdApi.GetMessage(chatId, messageId))
     }.getOrNull()
 
