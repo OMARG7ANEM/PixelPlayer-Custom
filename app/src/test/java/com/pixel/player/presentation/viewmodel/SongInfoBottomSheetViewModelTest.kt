@@ -43,6 +43,9 @@ class SongInfoBottomSheetViewModelTest {
             navidromeAccounts = { mockk(relaxed = true) { every { this@mockk.get(any<String>()) } returns null } },
             radioLibraryStore = radioLibraryStore,
             songSharer = mockk(relaxed = true),
+            telegramRepository = { mockk(relaxed = true) },
+            gDriveRepository = { mockk(relaxed = true) },
+            okHttpClient = { mockk(relaxed = true) },
         )
     }
 

@@ -147,6 +147,8 @@ class CloudTrackDownloadWorkerTest {
                 coEvery { downloadProfile(any()) } answers { profile }
             },
             jellyfinRepository = mockk(),
+            telegramRepository = { mockk(relaxed = true) },
+            gDriveRepository = { mockk(relaxed = true) },
             exports = exports,
             cloudOfflineRepository = queue,
             storage = storage,

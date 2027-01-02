@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandHorizontally
@@ -22,13 +23,16 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,6 +60,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixel.player.R
+import com.pixel.player.data.stream.TrackDownloadProgress
 import kotlinx.coroutines.delay
 
 internal val AudioQualityChipTouchHeight = 48.dp
@@ -95,19 +101,24 @@ internal fun AudioQualityChip(
     contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadProgress: TrackDownloadProgress? = null,
 ) {
-    val transition = updateTransition(quality, label = "audioQualityChip")
+    val isDownloading = downloadProgress != null
+    val hasContent = isDownloading || quality != null
+    val transition = updateTransition(hasContent, label = "audioQualityChip")
     transition.AnimatedVisibility(
-        visible = { it != null },
+        visible = { it },
         modifier = modifier,
         enter = fadeIn(morphSpec()) + scaleIn(morphSpec(), initialScale = 0.85f),
         exit = fadeOut(tween(FADE_OUT_MS)) + scaleOut(tween(FADE_OUT_MS), targetScale = 0.85f),
     ) {
-        // The last quality stays drawn while the chip leaves.
-        val shown = transition.targetState ?: transition.currentState ?: return@AnimatedVisibility
-        val description = stringResource(R.string.player_audio_quality_chip_cd, shown.chipLabel().orEmpty())
-        val interactionSource = remember { MutableInteractionSource() }
         val chipContentColor = contentColor.copy(alpha = 0.96f)
+        val interactionSource = remember { MutableInteractionSource() }
+        val description = if (downloadProgress != null) {
+            downloadProgress.formatCompactLabel()
+        } else {
+            stringResource(R.string.player_audio_quality_chip_cd, quality?.chipLabel().orEmpty())
+        }
         Box(
             modifier = Modifier
                 .heightIn(min = AudioQualityChipTouchHeight)
@@ -121,35 +132,95 @@ internal fun AudioQualityChip(
                 .clearAndSetSemantics { contentDescription = description },
             contentAlignment = Alignment.TopCenter
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(contentColor.copy(alpha = 0.14f))
-                    .indication(interactionSource, ripple())
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AnimatedVisibility(
-                    visible = shown.tier == AudioQualityTier.HI_RES_LOSSLESS,
-                    enter = fadeIn(morphSpec()) + expandHorizontally(morphSpec()),
-                    exit = fadeOut(tween(FADE_OUT_MS)) + shrinkHorizontally(morphSpec()),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.HighQuality,
-                        contentDescription = null,
-                        tint = chipContentColor,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(14.dp)
+            AnimatedContent(
+                targetState = isDownloading,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.92f)) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f)) using
+                        SizeTransform(clip = false) { _, _ -> tween(260, easing = FastOutSlowInEasing) }
+                },
+                contentAlignment = Alignment.Center,
+                label = "audioQualityOrDownload"
+            ) { downloading ->
+                if (downloading && downloadProgress != null) {
+                    val frac = downloadProgress.fraction
+                    val smoothFrac by animateFloatAsState(
+                        targetValue = frac ?: 0f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "trackDownloadArc"
                     )
-                }
-                // The label reads left to right in every language.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val parts = shown.chipParts
-                        RollingLabelPart(parts.codec, chipContentColor)
-                        RollingLabelPart(parts.detail, chipContentColor)
-                        RollingLabelPart(parts.rate, chipContentColor)
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(contentColor.copy(alpha = 0.16f))
+                            .indication(interactionSource, ripple())
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (frac != null) {
+                            CircularProgressIndicator(
+                                progress = { smoothFrac },
+                                color = chipContentColor,
+                                trackColor = chipContentColor.copy(alpha = 0.24f),
+                                strokeWidth = 1.8.dp,
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                color = chipContentColor,
+                                trackColor = chipContentColor.copy(alpha = 0.20f),
+                                strokeWidth = 1.8.dp,
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = downloadProgress.formatCompactLabel(),
+                                color = chipContentColor,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else if (quality != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(contentColor.copy(alpha = 0.14f))
+                            .indication(interactionSource, ripple())
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AnimatedVisibility(
+                            visible = quality.tier == AudioQualityTier.HI_RES_LOSSLESS,
+                            enter = fadeIn(morphSpec()) + expandHorizontally(morphSpec()),
+                            exit = fadeOut(tween(FADE_OUT_MS)) + shrinkHorizontally(morphSpec()),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HighQuality,
+                                contentDescription = null,
+                                tint = chipContentColor,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(14.dp)
+                            )
+                        }
+                        // The label reads left to right in every language.
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val parts = quality.chipParts
+                                RollingLabelPart(parts.codec, chipContentColor)
+                                RollingLabelPart(parts.detail, chipContentColor)
+                                RollingLabelPart(parts.rate, chipContentColor)
+                            }
+                        }
                     }
                 }
             }

@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -60,7 +63,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixel.player.data.offline.CloudOfflineRepository
+import com.pixel.player.data.stream.CloudDownloadProgressBus
 import com.pixel.player.presentation.components.expressive.NowPlayingBars
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -473,6 +480,49 @@ fun EnhancedSongListItem(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (CloudOfflineRepository.isCloudSong(song)) {
+                            val downloadedUris by CloudDownloadProgressBus.downloadedUris.collectAsStateWithLifecycle()
+                            val activeDl by CloudDownloadProgressBus.activeDownload.collectAsStateWithLifecycle()
+                            val isDownloadingThis = activeDl?.mediaUri == song.contentUriString
+                            val isDownloadedThis = song.contentUriString in downloadedUris
+                            if (isDownloadingThis) {
+                                val frac = activeDl?.fraction
+                                if (frac != null) {
+                                    CircularProgressIndicator(
+                                        progress = { frac },
+                                        color = colors.primary,
+                                        trackColor = colors.onSurface.copy(alpha = 0.2f),
+                                        strokeWidth = 1.6.dp,
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier
+                                            .padding(end = 5.dp)
+                                            .size(12.dp)
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        color = colors.primary,
+                                        trackColor = colors.onSurface.copy(alpha = 0.2f),
+                                        strokeWidth = 1.6.dp,
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier
+                                            .padding(end = 5.dp)
+                                            .size(12.dp)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = if (isDownloadedThis) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                                    contentDescription = stringResource(
+                                        if (isDownloadedThis) R.string.cloud_badge_downloaded_cd
+                                        else R.string.cloud_badge_stream_only_cd
+                                    ),
+                                    tint = if (isDownloadedThis) colors.primary else colors.onSurface.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .padding(end = 5.dp)
+                                        .size(14.dp)
+                                )
+                            }
+                        }
                         if (song.isExplicit) {
                             ExplicitBadge(tint = { contentColor().copy(alpha = 0.7f) })
                         }

@@ -270,6 +270,8 @@ class MainActivity : ComponentActivity() {
     lateinit var autoMediaBrowseTree: dagger.Lazy<AutoMediaBrowseTree>
     @Inject
     lateinit var appIconSwitcher: dagger.Lazy<AppIconSwitcher>
+    @Inject
+    lateinit var cloudOfflineRepository: dagger.Lazy<com.pixel.player.data.offline.CloudOfflineRepository>
     private val pendingRoute = PendingRoute()
 
     private val splashState = PixelPlayerSplashState()
@@ -308,6 +310,22 @@ class MainActivity : ComponentActivity() {
 
         // Recents shows this task with MainActivity's (default) icon; match the chosen one.
         lifecycleScope.launch { appIconSwitcher.get().current().showInRecents(this@MainActivity) }
+
+        // Keep the lightweight downloaded-URIs set synced for Library cloud/downloaded badges.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                cloudOfflineRepository.get().observeAll()
+                    .map { rows ->
+                        rows.asSequence()
+                            .filter { it.status == com.pixel.player.data.offline.OfflineDownloadStatus.COMPLETE }
+                            .mapTo(HashSet()) { it.sourceUri }
+                    }
+                    .distinctUntilChanged()
+                    .collect { uris ->
+                        com.pixel.player.data.stream.CloudDownloadProgressBus.updateDownloadedUris(uris)
+                    }
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

@@ -673,14 +673,17 @@ class TelegramRepository @Inject constructor(
                 }
             }
 
-            // Ensure TDLib has an active server connection before querying messages/downloading.
-            awaitConnected(20_000L)
-
+            // Fast path 2: Room DB already has a downloadable TDLib fileId from sync.
+            // Start streaming immediately without paying for 2 extra GetChat+GetMessage roundtrips
+            // (~1-3s faster start!); if Telegram's file_reference expired, TelegramStreamProxy
+            // retries automatically with forceRefresh = true.
             if (!forceRefresh) {
-                uriResolutionCache[cacheKey]?.let { (cachedId, cachedSize) ->
-                    val probe = getFile(cachedId)
+                val candidateFileId = uriResolutionCache[cacheKey]?.first ?: dbSong?.fileId
+                if (candidateFileId != null && candidateFileId > 0) {
+                    val probe = getFile(candidateFileId)
                     if (probe != null && probe.local.canBeDownloaded) {
-                        val size = maxOf(probe.size, probe.expectedSize, cachedSize)
+                        val size = maxOf(probe.size, probe.expectedSize, dbSong?.fileSize ?: 0L)
+                        uriResolutionCache[cacheKey] = probe.id to size
                         return@withContext ResolvedTelegramFile(
                             fileId = probe.id,
                             fileSize = size,
@@ -690,6 +693,9 @@ class TelegramRepository @Inject constructor(
                     }
                 }
             }
+
+            // Ensure TDLib has an active server connection before querying messages/downloading.
+            awaitConnected(20_000L)
 
             // Ensure TDLib knows this chat's access_hash in the current session (critical after restart
             // with useMessageDatabase = false).
@@ -744,21 +750,28 @@ class TelegramRepository @Inject constructor(
     /**
      * Starts progressive download at [offset] and waits via `UpdateFile` events (up to [timeoutMs])
      * until TDLib has created the local file and written at least one readable chunk at [offset].
+     * Emits live `(downloadedBytes, totalBytes)` via [onProgress] while waiting.
      * Returns `null` if TDLib rejects the file (so caller can refresh `GetMessage` and retry).
      */
     suspend fun awaitFirstFileBytes(
         fileId: Int,
         offset: Long,
-        timeoutMs: Long = 25_000L
+        timeoutMs: Long = 25_000L,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): TdApi.File? = withContext(Dispatchers.IO) {
+        awaitConnected(15_000L)
         val started = downloadFile(fileId, priority = 32, offset = offset) ?: return@withContext null
+        val initTotal = maxOf(started.size, started.expectedSize)
+        if (started.local.downloadedSize > 0L) {
+            onProgress(started.local.downloadedSize, initTotal)
+        }
         if (hasReadableBytesAt(started, offset)) return@withContext started
 
         val deadline = System.currentTimeMillis() + timeoutMs
         var latest: TdApi.File = started
         while (System.currentTimeMillis() < deadline) {
             val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100L)
-            val updated = withTimeoutOrNull(minOf(remaining, 600L)) {
+            val updated = withTimeoutOrNull(minOf(remaining, 500L)) {
                 updates.filterIsInstance<TdApi.UpdateFile>()
                     .first { it.file.id == fileId }
                     .file
@@ -766,6 +779,10 @@ class TelegramRepository @Inject constructor(
 
             if (updated != null) {
                 latest = updated
+                val total = maxOf(latest.size, latest.expectedSize)
+                if (!latest.local.isDownloadingCompleted && latest.local.downloadedSize > 0L) {
+                    onProgress(latest.local.downloadedSize, total)
+                }
                 if (hasReadableBytesAt(latest, offset)) return@withContext latest
                 if (!latest.local.isDownloadingActive && !latest.local.isDownloadingCompleted) {
                     // Kick TDLib once more if it dropped the download while waking DC.

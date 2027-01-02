@@ -446,6 +446,8 @@ class CloudOfflineRepository @Inject constructor(
         ) {
             "navidrome" -> "navidrome"
             "jellyfin" -> "jellyfin"
+            "telegram" -> "telegram"
+            "gdrive" -> "gdrive"
             else -> null
         }
 

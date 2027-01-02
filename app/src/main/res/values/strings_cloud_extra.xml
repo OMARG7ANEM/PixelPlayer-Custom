@@ -51,4 +51,14 @@
     <string name="gdrive_toast_imported">Imported %1$d tracks from Google Drive</string>
     <string name="gdrive_toast_link_added">Added Google Drive track</string>
     <string name="gdrive_invalid_link">Paste a valid Google Drive file link</string>
+
+    <!-- Cloud Save-to-Device & Status -->
+    <string name="cloud_save_to_device">Save to device</string>
+    <string name="cloud_save_to_device_desc">Copy audio into Music/PixelPlayer</string>
+    <string name="cloud_saving_to_device">Saving to device…</string>
+    <string name="cloud_save_device_success">Saved to Music/PixelPlayer/%1$s</string>
+    <string name="cloud_save_device_failed">Could not save track to device</string>
+    <string name="cloud_save_device_download_first">Downloading offline first — tap Save to device once ready</string>
+    <string name="cloud_badge_downloaded_cd">Downloaded offline</string>
+    <string name="cloud_badge_stream_only_cd">Streams from cloud</string>
 </resources>

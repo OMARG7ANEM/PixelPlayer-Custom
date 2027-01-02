@@ -1,6 +1,7 @@
 package com.pixel.player.data.telegram
 
 import android.net.Uri
+import com.pixel.player.data.stream.CloudDownloadProgressBus
 import com.pixel.player.data.stream.CloudStreamSecurity
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -159,11 +160,13 @@ class TelegramStreamProxy @Inject constructor(
                     }
 
                     val repo = telegramRepository.get()
+                    val mediaUri = "telegram://$chatId/$messageId"
+                    val requestId = CloudDownloadProgressBus.nextRequestId()
                     repo.acquireSessionLease()
                     try {
                         val requestedStart = rangeValidation.startInclusive ?: 0L
 
-                        // 1. Resolve file (offline cache hit OR connected fresh GetMessage).
+                        // 1. Resolve file (instant offline cache hit OR fast DB fileId OR fresh GetMessage).
                         var resolved = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = false)
                         if (resolved == null || !CloudStreamSecurity.validateTelegramFileId(resolved.fileId)) {
                             call.respond(HttpStatusCode.ServiceUnavailable, "Telegram track not ready")
@@ -172,20 +175,47 @@ class TelegramStreamProxy @Inject constructor(
 
                         var activeFileId = resolved.fileId
                         var fileInfo: TdApi.File? = null
+                        val isCachedCompleted = resolved.isCompleted &&
+                            !resolved.localPath.isNullOrBlank() &&
+                            File(resolved.localPath).exists()
 
-                        // 2. If not already completed on disk, wait up to 25s for TDLib to connect
-                        // to Media DC and write the first audio bytes; if that fails (e.g. expired
-                        // file_reference), force-refresh GetMessage once and retry cleanly.
-                        if (resolved.isCompleted && !resolved.localPath.isNullOrBlank() && File(resolved.localPath).exists()) {
+                        // 2. Only publish download progress for tracks not yet cached on device.
+                        if (isCachedCompleted) {
                             fileInfo = repo.getFile(activeFileId)
                         } else {
-                            fileInfo = repo.awaitFirstFileBytes(activeFileId, offset = requestedStart, timeoutMs = 25_000L)
+                            CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, resolved.fileSize)
+                            fileInfo = repo.awaitFirstFileBytes(
+                                fileId = activeFileId,
+                                offset = requestedStart,
+                                timeoutMs = 25_000L,
+                                onProgress = { dl, tot ->
+                                    CloudDownloadProgressBus.reportProgress(
+                                        mediaUri = mediaUri,
+                                        requestId = requestId,
+                                        downloadedBytes = dl,
+                                        totalBytes = maxOf(tot, resolved.fileSize)
+                                    )
+                                }
+                            )
                             if (fileInfo == null) {
                                 val refreshed = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = true)
                                 if (refreshed != null && CloudStreamSecurity.validateTelegramFileId(refreshed.fileId)) {
                                     resolved = refreshed
                                     activeFileId = refreshed.fileId
-                                    fileInfo = repo.awaitFirstFileBytes(activeFileId, offset = requestedStart, timeoutMs = 25_000L)
+                                    CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, resolved.fileSize)
+                                    fileInfo = repo.awaitFirstFileBytes(
+                                        fileId = activeFileId,
+                                        offset = requestedStart,
+                                        timeoutMs = 25_000L,
+                                        onProgress = { dl, tot ->
+                                            CloudDownloadProgressBus.reportProgress(
+                                                mediaUri = mediaUri,
+                                                requestId = requestId,
+                                                downloadedBytes = dl,
+                                                totalBytes = maxOf(tot, resolved.fileSize)
+                                            )
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -201,7 +231,15 @@ class TelegramStreamProxy @Inject constructor(
                             return@get
                         }
 
-                        val isAlreadyComplete = fileInfo?.local?.isDownloadingCompleted == true || resolved.isCompleted
+                        val isAlreadyComplete = fileInfo?.local?.isDownloadingCompleted == true || isCachedCompleted
+                        if (isAlreadyComplete) {
+                            CloudDownloadProgressBus.clear(mediaUri, requestId)
+                        }
+                        val progressTotalHint = maxOf(
+                            fileInfo?.size ?: 0L,
+                            fileInfo?.expectedSize ?: 0L,
+                            resolved.fileSize
+                        )
                         // Only advertise an exact HTTP Content-Length when TDLib knows the exact
                         // file size (or download is complete on disk); using approximate expectedSize
                         // as Content-Length could cause EOF mismatch at the end of a track.
@@ -253,10 +291,23 @@ class TelegramStreamProxy @Inject constructor(
                                                 val local = latest?.local
                                                 if (local?.isDownloadingCompleted == true) {
                                                     downloadCompleted = true
+                                                    CloudDownloadProgressBus.clear(mediaUri, requestId)
                                                     file.length()
                                                 } else {
                                                     val dlOffset = local?.downloadOffset ?: 0L
                                                     val dlPrefix = local?.downloadedPrefixSize ?: 0L
+                                                    val dlTotal = local?.downloadedSize ?: dlPrefix
+                                                    val knownTotal = maxOf(
+                                                        latest?.size ?: 0L,
+                                                        latest?.expectedSize ?: 0L,
+                                                        progressTotalHint
+                                                    )
+                                                    CloudDownloadProgressBus.reportProgress(
+                                                        mediaUri = mediaUri,
+                                                        requestId = requestId,
+                                                        downloadedBytes = dlTotal,
+                                                        totalBytes = knownTotal
+                                                    )
                                                     val tdAvail = if (currentPos >= dlOffset) dlOffset + dlPrefix else 0L
                                                     min(tdAvail, file.length())
                                                 }
@@ -318,6 +369,7 @@ class TelegramStreamProxy @Inject constructor(
                             Timber.w(e, "TelegramStreamProxy stream error for chat=%d msg=%d", chatId, messageId)
                         }
                     } finally {
+                        CloudDownloadProgressBus.clear(mediaUri, requestId)
                         repo.releaseSessionLease()
                     }
                 }

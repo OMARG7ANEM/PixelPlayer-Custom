@@ -31,8 +31,9 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Favorite
@@ -155,6 +156,7 @@ fun SongInfoBottomSheet(
     val audioMeta by songInfoViewModel.audioMeta.collectAsStateWithLifecycle()
     val resolvedArtists by songInfoViewModel.resolvedArtists.collectAsStateWithLifecycle()
     val offlineDownload by songInfoViewModel.offlineDownload.collectAsStateWithLifecycle()
+    val isSavingToDevice by songInfoViewModel.isSavingToDevice.collectAsStateWithLifecycle()
     val musicBrainzState by songInfoViewModel.musicBrainzState.collectAsStateWithLifecycle()
     val excludedSongIds by songInfoViewModel.excludedSongIds.collectAsStateWithLifecycle()
     val isExcludedFromMix = song.id in excludedSongIds
@@ -526,6 +528,26 @@ fun SongInfoBottomSheet(
                                                                 OfflineDownloadStatus.FAILED ->
                                                                     songInfoViewModel.retryOfflineDownload(song)
                                                                 else -> songInfoViewModel.toggleOfflineDownload(song)
+                                                            }
+                                                        }
+                                                    )
+                                                    SegmentedActionItem(
+                                                        label = stringResource(
+                                                            if (isSavingToDevice) R.string.cloud_saving_to_device
+                                                            else R.string.cloud_save_to_device
+                                                        ),
+                                                        supportingText = stringResource(R.string.cloud_save_to_device_desc),
+                                                        icon = rememberVectorPainter(Icons.Rounded.SaveAlt),
+                                                        onClick = {
+                                                            if (!isSavingToDevice) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    R.string.cloud_saving_to_device,
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                                songInfoViewModel.saveCloudSongToDevice(song) { msg ->
+                                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                                }
                                                             }
                                                         }
                                                     )

@@ -1734,6 +1734,7 @@ private fun FullPlayerProgressSection(
     PlayerProgressBarSection(
         gate = gate,
         songId = song.id,
+        songContentUri = song.contentUriString,
         currentPositionProvider = currentPositionProvider,
         totalDurationValue = totalDurationValue,
         songDurationHintMs = song.duration,
@@ -2338,6 +2339,7 @@ private fun SongMetadataDisplaySection(
 private fun PlayerProgressBarSection(
     gate: SectionGate,
     songId: String,
+    songContentUri: String,
     currentPositionProvider: () -> Long,
     totalDurationValue: Long,
     songDurationHintMs: Long,
@@ -2471,6 +2473,7 @@ private fun PlayerProgressBarSection(
 
             Box(modifier = Modifier.abLoopLongPress(abLoopController)) {
                 EfficientTimeLabels(
+                    songContentUri = songContentUri,
                     positionState = effectivePositionState,
                     duration = displayDurationValue,
                     isVisible = isVisible,
@@ -2535,6 +2538,7 @@ private fun EfficientSlider(
 
 @Composable
 private fun EfficientTimeLabels(
+    songContentUri: String,
     positionState: androidx.compose.runtime.State<Long>,
     duration: Long,
     isVisible: Boolean,
@@ -2544,6 +2548,8 @@ private fun EfficientTimeLabels(
     reserveChipTouchArea: Boolean,
     horizontalTrackInset: Dp
 ) {
+    val rawCloudDownload by com.pixel.player.data.stream.CloudDownloadProgressBus.activeDownload.collectAsStateWithLifecycle()
+    val trackDownload = rawCloudDownload?.takeIf { it.mediaUri == songContentUri }
     var showRemainingTime by rememberSaveable { mutableStateOf(false) }
     val coarsePositionMs by remember(isVisible, positionState) {
         derivedStateOf {
@@ -2582,7 +2588,8 @@ private fun EfficientTimeLabels(
                 AudioQualityChip(
                     quality = audioQuality,
                     contentColor = textColor,
-                    onClick = onAudioQualityClick
+                    onClick = onAudioQualityClick,
+                    downloadProgress = trackDownload
                 )
             }
         },

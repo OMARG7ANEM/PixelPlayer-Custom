@@ -1,6 +1,7 @@
 package com.pixel.player.data.worker
 
 import android.content.Context
+import android.net.Uri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -11,6 +12,7 @@ import com.pixel.player.R
 import com.pixel.player.data.database.MusicDao
 import com.pixel.player.data.database.OfflineTrackDao
 import com.pixel.player.data.database.OfflineTrackEntity
+import com.pixel.player.data.gdrive.GDriveRepository
 import com.pixel.player.data.jellyfin.JellyfinRepository
 import com.pixel.player.data.navidrome.NavidromeAccounts
 import com.pixel.player.data.navidrome.NavidromeSongUri
@@ -24,8 +26,10 @@ import com.pixel.player.data.offline.OfflineDownloadError
 import com.pixel.player.data.offline.OfflineDownloadException
 import com.pixel.player.data.offline.OfflineDownloadStatus
 import com.pixel.player.data.offline.PartialDownload
+import com.pixel.player.data.stream.CloudDownloadProgressBus
 import com.pixel.player.data.stream.CloudStreamSecurity
 import com.pixel.player.data.stream.UnsafeStreamException
+import com.pixel.player.data.telegram.TelegramRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
@@ -36,12 +40,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.drinkless.tdlib.TdApi
 import timber.log.Timber
 
 /**
@@ -58,6 +66,8 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
     private val navidromeAccounts: NavidromeAccounts,
     private val navidromeStreamProfileSelector: NavidromeStreamProfileSelector,
     private val jellyfinRepository: JellyfinRepository,
+    private val telegramRepository: dagger.Lazy<TelegramRepository>,
+    private val gDriveRepository: dagger.Lazy<GDriveRepository>,
     private val exports: CloudDownloadExports,
     private val cloudOfflineRepository: CloudOfflineRepository,
     private val storage: DownloadStorage,
@@ -134,7 +144,11 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
             if (runAttemptCount > MAX_RESTARTS && origin == null) {
                 throw OfflineDownloadException(OfflineDownloadError.INTERRUPTED, "Stopped $runAttemptCount times")
             }
-            val audio = fetchAudio(entity, resolveSource(sourceUri), partial)
+            val audio = if (CloudOfflineRepository.providerFor(sourceUri) == "telegram") {
+                fetchTelegramAudio(entity, sourceUri, partial)
+            } else {
+                fetchAudio(entity, resolveSource(sourceUri), partial)
+            }
             ensureActive()
             withContext(NonCancellable) {
                 val file = CloudOfflineRepository.downloadDirectory(applicationContext).resolve(
@@ -208,7 +222,8 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
         val audio = CloudStreamSecurity.executeSafeStreamCall(
             client = client,
             initialRequest = request.build(),
-            allowedHostSuffixes = setOfNotNull(source.allowedHost?.toHttpUrlOrNull()?.host),
+            allowedHostSuffixes = setOfNotNull(source.allowedHost?.toHttpUrlOrNull()?.host) +
+                source.extraAllowedHostSuffixes,
             allowHttpForAllowedHosts = true
         ) { response ->
             val continues = origin != null && origin.isContinuedBy(response, length)
@@ -433,6 +448,97 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
         )
     }
 
+    /** Downloads a Telegram cloud audio track via TDLib and copies it into permanent offline storage. */
+    private suspend fun fetchTelegramAudio(
+        entity: OfflineTrackEntity,
+        sourceUri: String,
+        partial: PartialDownload
+    ): DownloadedAudio {
+        val uri = Uri.parse(sourceUri)
+        val chatId = uri.host?.toLongOrNull()
+            ?: throw OfflineDownloadException(error = null, "Invalid Telegram chat ID")
+        val messageId = uri.pathSegments.firstOrNull()?.toLongOrNull()
+            ?: throw OfflineDownloadException(error = null, "Invalid Telegram message ID")
+
+        val repo = telegramRepository.get()
+        val reqId = CloudDownloadProgressBus.nextRequestId()
+        repo.acquireSessionLease()
+        try {
+            var resolved = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = false)
+                ?: throw OfflineDownloadException(OfflineDownloadError.ACCOUNT_UNAVAILABLE, "Telegram track unavailable")
+            var activeFileId = resolved.fileId
+            var localPath = resolved.localPath?.takeIf { resolved.isCompleted && File(it).isFile && File(it).length() > 0L }
+
+            if (localPath == null) {
+                CloudDownloadProgressBus.reportConnecting(sourceUri, reqId, resolved.fileSize)
+                var tdFile = repo.downloadFile(activeFileId, priority = 32, offset = 0L)
+                if (tdFile == null) {
+                    val refreshed = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = true)
+                        ?: throw OfflineDownloadException(OfflineDownloadError.CONNECTION, "Telegram file unavailable", canRetry = true)
+                    resolved = refreshed
+                    activeFileId = refreshed.fileId
+                    tdFile = repo.downloadFile(activeFileId, priority = 32, offset = 0L)
+                        ?: throw OfflineDownloadException(OfflineDownloadError.CONNECTION, "Telegram download failed", canRetry = true)
+                }
+
+                val deadline = System.currentTimeMillis() + 5 * 60_000L
+                var latest: TdApi.File = tdFile
+                while (!latest.local.isDownloadingCompleted && System.currentTimeMillis() < deadline) {
+                    currentCoroutineContext().ensureActive()
+                    val updated = withTimeoutOrNull(750L) {
+                        repo.updates.filterIsInstance<TdApi.UpdateFile>()
+                            .first { it.file.id == activeFileId }
+                            .file
+                    } ?: repo.getFile(activeFileId)
+
+                    if (updated != null) {
+                        latest = updated
+                        val total = maxOf(latest.size, latest.expectedSize, resolved.fileSize).takeIf { it > 0L }
+                        val downloaded = latest.local.downloadedSize.coerceAtLeast(0L)
+                        if (total != null) {
+                            totalBytes = total
+                            CloudDownloadProgressBus.reportProgress(sourceUri, reqId, downloaded, total)
+                        }
+                        publishProgress(entity, downloaded, total, received = downloaded)
+                        if (!latest.local.isDownloadingActive && !latest.local.isDownloadingCompleted) {
+                            repo.downloadFile(activeFileId, priority = 32, offset = 0L)?.let { latest = it }
+                        }
+                    }
+                }
+                if (!latest.local.isDownloadingCompleted || latest.local.path.isBlank()) {
+                    throw OfflineDownloadException(OfflineDownloadError.CONNECTION, "Telegram download timed out", canRetry = true)
+                }
+                localPath = latest.local.path
+            }
+
+            val sourceFile = File(localPath)
+            if (!sourceFile.isFile || sourceFile.length() <= 0L) {
+                throw IOException("Telegram downloaded file is missing or empty")
+            }
+            val length = sourceFile.length()
+            totalBytes = length
+            claimSpace(entity, length, 0L)
+            partial.startOver(null)
+            sourceFile.inputStream().use { input ->
+                partial.append().use { output ->
+                    val buf = ByteArray(DEFAULT_BUFFER_SIZE * 8)
+                    var copied = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        copied += n
+                    }
+                }
+            }
+            return DownloadedAudio(length, entity.mimeType)
+        } finally {
+            CloudDownloadProgressBus.clear(sourceUri, reqId)
+            repo.releaseSessionLease()
+        }
+    }
+
     private suspend fun resolveSource(sourceUri: String): DownloadSource =
         when (CloudOfflineRepository.providerFor(sourceUri)) {
             "navidrome" -> {
@@ -463,6 +569,22 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
                     variant = "original"
                 )
             }
+            "gdrive" -> {
+                val parsedUri = Uri.parse(sourceUri)
+                val fileId = parsedUri.host?.takeIf { it.isNotBlank() }
+                    ?: parsedUri.path?.removePrefix("/")?.takeIf { it.isNotBlank() }
+                if (fileId == null || !CloudStreamSecurity.validateGDriveFileId(fileId)) {
+                    throw OfflineDownloadException(error = null, "Invalid Google Drive file identifier")
+                }
+                val (url, headers) = gDriveRepository.get().getStreamUrlAndHeaders(fileId)
+                DownloadSource(
+                    url = url,
+                    headers = headers,
+                    allowedHost = url,
+                    variant = "original",
+                    extraAllowedHostSuffixes = setOf("googleapis.com", "googleusercontent.com", "google.com")
+                )
+            }
             else -> throw OfflineDownloadException(error = null, "Unsupported cloud provider")
         }.also { source ->
             val host = source.allowedHost
@@ -471,7 +593,7 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
                 ?: throw accountUnavailable()
             if (!CloudStreamSecurity.isSafeRemoteStreamUrl(
                     url = source.url,
-                    allowedHostSuffixes = setOf(host),
+                    allowedHostSuffixes = setOf(host) + source.extraAllowedHostSuffixes,
                     allowHttpForAllowedHosts = true
                 )
             ) {
@@ -489,7 +611,8 @@ class CloudTrackDownloadWorker @AssistedInject constructor(
         val url: String,
         val headers: Map<String, String> = emptyMap(),
         val allowedHost: String?,
-        val variant: String
+        val variant: String,
+        val extraAllowedHostSuffixes: Set<String> = emptySet()
     )
 
     private data class DownloadedAudio(val bytes: Long, val contentType: String?)

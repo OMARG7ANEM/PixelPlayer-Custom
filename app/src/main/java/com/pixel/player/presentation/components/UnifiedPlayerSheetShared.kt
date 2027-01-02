@@ -2,6 +2,7 @@
 
 package com.pixel.player.presentation.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,11 +32,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.size.Size
 import com.pixel.player.R
 import com.pixel.player.data.model.Song
@@ -94,6 +98,8 @@ internal fun MiniPlayerContentInternal(
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val controlsEnabled = !isOutputConnecting && !isPreparingPlayback
+    val rawCloudDownload by com.pixel.player.data.stream.CloudDownloadProgressBus.activeDownload.collectAsStateWithLifecycle()
+    val trackDownload = rawCloudDownload?.takeIf { it.mediaUri == song.contentUriString }
 
     val previousInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
@@ -170,6 +176,31 @@ internal fun MiniPlayerContentInternal(
                 )
             } else if (isPreparingPlayback) {
                 CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+            } else if (trackDownload != null && progressStyle != MiniPlayerProgressStyle.RING) {
+                val dlFrac = trackDownload.fraction
+                val smoothDl by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = dlFrac ?: 0f,
+                    animationSpec = androidx.compose.animation.core.tween(180),
+                    label = "miniDownloadRing"
+                )
+                if (dlFrac != null) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        progress = { smoothDl },
+                        color = progressColor,
+                        trackColor = progressTrackColor,
+                        strokeWidth = 2.4.dp,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.size(48.dp)
+                    )
+                } else {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = progressColor,
+                        trackColor = progressTrackColor,
+                        strokeWidth = 2.4.dp,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -208,16 +239,48 @@ internal fun MiniPlayerContentInternal(
                 gradientEdgeColor = LocalMaterialTheme.current.primaryContainer,
                 canScroll = canScroll
             )
-            AutoScrollingText(
-                text = if (isPreparingPlayback) {
-                    stringResource(R.string.mini_player_loading_audio)
-                } else {
-                    artistLabel(song.displayArtist)
-                },
-                style = artistStyle,
-                gradientEdgeColor = LocalMaterialTheme.current.primaryContainer,
-                canScroll = canScroll
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f, fill = false)) {
+                    AutoScrollingText(
+                        text = if (isPreparingPlayback) {
+                            stringResource(R.string.mini_player_loading_audio)
+                        } else {
+                            artistLabel(song.displayArtist)
+                        },
+                        style = artistStyle,
+                        gradientEdgeColor = LocalMaterialTheme.current.primaryContainer,
+                        canScroll = canScroll
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = trackDownload != null && !isPreparingPlayback && !isOutputConnecting,
+                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                        androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(200)),
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)) +
+                        androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(200))
+                ) {
+                    val badgeText = trackDownload?.formatMiniBadge().orEmpty()
+                    if (badgeText.isNotEmpty()) {
+                        androidx.compose.material3.Text(
+                            text = "↓ $badgeText",
+                            style = typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = fontFamily,
+                                color = onPrimaryContainer
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clip(CircleShape)
+                                .background(onPrimaryContainer.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
         }
         Spacer(modifier = Modifier.width(8.dp))
 

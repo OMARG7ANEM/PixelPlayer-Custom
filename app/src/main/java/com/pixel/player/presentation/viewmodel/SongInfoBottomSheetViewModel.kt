@@ -10,6 +10,8 @@ import android.content.Intent
 import android.media.MediaScannerConnection
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.annotation.StringRes
@@ -19,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 import com.pixel.player.R
 import com.pixel.player.data.database.MusicDao
 import com.pixel.player.data.database.toArtist
+import com.pixel.player.data.gdrive.GDriveRepository
 import com.pixel.player.data.media.AudioMetadataReader
 import com.pixel.player.data.media.ShareableSong
 import com.pixel.player.data.media.SongSharer
@@ -33,6 +36,10 @@ import com.pixel.player.data.offline.OfflineDownload
 import com.pixel.player.data.preferences.MixPreferences
 import com.pixel.player.data.radio.RadioLibraryStore
 import com.pixel.player.data.radio.RadioStationMedia
+import com.pixel.player.data.stream.CloudDownloadProgressBus
+import com.pixel.player.data.stream.CloudStreamSecurity
+import com.pixel.player.data.telegram.TelegramRepository
+import com.pixel.player.data.worker.CloudTrackDownloadWorker
 import com.pixel.player.utils.AudioMeta
 import com.pixel.player.utils.AudioMetaUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -55,6 +62,8 @@ import kotlin.coroutines.resume
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import timber.log.Timber
 
 @HiltViewModel
@@ -67,6 +76,9 @@ class SongInfoBottomSheetViewModel @Inject constructor(
     private val navidromeAccounts: dagger.Lazy<NavidromeAccounts>,
     private val radioLibraryStore: RadioLibraryStore,
     private val songSharer: SongSharer,
+    private val telegramRepository: dagger.Lazy<TelegramRepository>,
+    private val gDriveRepository: dagger.Lazy<GDriveRepository>,
+    private val okHttpClient: dagger.Lazy<OkHttpClient>,
 ) : ViewModel() {
 
     data class SongLocationInfo(
@@ -100,6 +112,7 @@ class SongInfoBottomSheetViewModel @Inject constructor(
     private val _offlineDownload = MutableStateFlow<OfflineDownload?>(null)
     private val _musicBrainzState = MutableStateFlow<MusicBrainzUiState>(MusicBrainzUiState.Idle)
     private val _isFavoriteStation = MutableStateFlow(false)
+    private val _isSavingToDevice = MutableStateFlow(false)
     private var offlineObservationJob: Job? = null
     private var favoriteStationJob: Job? = null
     private var musicBrainzJob: Job? = null
@@ -114,6 +127,7 @@ class SongInfoBottomSheetViewModel @Inject constructor(
 
     /** Whether the bound song is a radio station the user marked as a favorite. */
     val isFavoriteStation: StateFlow<Boolean> = _isFavoriteStation.asStateFlow()
+    val isSavingToDevice: StateFlow<Boolean> = _isSavingToDevice.asStateFlow()
     val excludedSongIds: StateFlow<Set<String>> = mixPreferences.excludedSongIdsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
@@ -182,6 +196,166 @@ class SongInfoBottomSheetViewModel @Inject constructor(
 
     fun retryOfflineDownload(song: Song) {
         viewModelScope.launch { cloudOfflineRepository.enqueue(song) }
+    }
+
+    /**
+     * Saves a cloud song (Telegram, Google Drive, Navidrome, Jellyfin) directly into Android's
+     * public `Music/PixelPlayer/` folder via MediaStore so it appears immediately in File Manager
+     * and every music app with zero extra permissions or folder setup.
+     */
+    fun saveCloudSongToDevice(song: Song, onResult: (String) -> Unit) {
+        if (!CloudOfflineRepository.isCloudSong(song) || _isSavingToDevice.value) return
+        viewModelScope.launch {
+            _isSavingToDevice.value = true
+            val message = withContext(Dispatchers.IO) {
+                saveCloudSongToPublicMusic(song)
+            }
+            _isSavingToDevice.value = false
+            onResult(message)
+        }
+    }
+
+    private suspend fun saveCloudSongToPublicMusic(song: Song): String {
+        val sourceUri = song.contentUriString
+        val provider = CloudOfflineRepository.providerFor(sourceUri)
+            ?: return appContext.getString(R.string.cloud_save_device_failed)
+        val reqId = CloudDownloadProgressBus.nextRequestId()
+        var tempFile: File? = null
+        try {
+            // 1. Reuse already-downloaded offline copy if present (instant!).
+            val existingOfflinePath = _offlineDownload.value
+                ?.takeIf { it.sourceUri == sourceUri }
+                ?.localPath
+                ?.takeIf { File(it).isFile && File(it).length() > 0L }
+
+            val sourceFile: File? = when {
+                existingOfflinePath != null -> File(existingOfflinePath)
+                provider == "telegram" -> {
+                    val uri = Uri.parse(sourceUri)
+                    val chatId = uri.host?.toLongOrNull() ?: return appContext.getString(R.string.cloud_save_device_failed)
+                    val msgId = uri.pathSegments.firstOrNull()?.toLongOrNull()
+                        ?: return appContext.getString(R.string.cloud_save_device_failed)
+                    val repo = telegramRepository.get()
+                    repo.acquireSessionLease()
+                    try {
+                        val resolved = repo.resolveFreshTelegramFile(chatId, msgId)
+                            ?: return appContext.getString(R.string.cloud_save_device_failed)
+                        val cached = resolved.localPath?.takeIf { resolved.isCompleted && File(it).isFile && File(it).length() > 0L }
+                        if (cached != null) {
+                            File(cached)
+                        } else {
+                            CloudDownloadProgressBus.reportConnecting(sourceUri, reqId, resolved.fileSize)
+                            val donePath = repo.downloadFileAwait(resolved.fileId, priority = 32, timeoutMs = 120_000L)
+                            donePath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+                        }
+                    } finally {
+                        CloudDownloadProgressBus.clear(sourceUri, reqId)
+                        repo.releaseSessionLease()
+                    }
+                }
+                provider == "gdrive" -> {
+                    val uri = Uri.parse(sourceUri)
+                    val fileId = uri.host?.takeIf { it.isNotBlank() } ?: uri.path?.removePrefix("/")
+                        ?: return appContext.getString(R.string.cloud_save_device_failed)
+                    CloudDownloadProgressBus.reportConnecting(sourceUri, reqId, 0L)
+                    val (url, headers) = gDriveRepository.get().getStreamUrlAndHeaders(fileId)
+                    val tmp = File.createTempFile("gdrive_save_", ".tmp", appContext.cacheDir).also { tempFile = it }
+                    val req = Request.Builder().url(url).apply {
+                        headers.forEach { (k, v) -> header(k, v) }
+                    }.build()
+                    CloudStreamSecurity.executeSafeStreamCall(
+                        client = okHttpClient.get(),
+                        initialRequest = req,
+                        allowedHostSuffixes = setOf("googleapis.com", "googleusercontent.com", "google.com"),
+                        allowHttpForAllowedHosts = false
+                    ) { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val total = resp.body.contentLength().coerceAtLeast(0L)
+                        var copied = 0L
+                        resp.body.byteStream().use { input ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    copied += n
+                                    if (total > 0L) {
+                                        CloudDownloadProgressBus.reportProgress(sourceUri, reqId, copied, total)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    tmp.takeIf { it.isFile && it.length() > 0L }
+                }
+                else -> {
+                    // For Navidrome / Jellyfin not yet downloaded: enqueue offline download first.
+                    cloudOfflineRepository.enqueue(song)
+                    return appContext.getString(R.string.cloud_save_device_download_first)
+                }
+            }
+
+            if (sourceFile == null || !sourceFile.isFile || sourceFile.length() <= 0L) {
+                return appContext.getString(R.string.cloud_save_device_failed)
+            }
+
+            val ext = sourceFile.extension
+                .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) && !it.equals("tmp", ignoreCase = true) }
+                ?: CloudTrackDownloadWorker.extensionFor(null, song.mimeType)
+            val safeName = sanitizePublicFileName("${song.displayArtist} - ${song.title}", ext)
+            val mime = song.mimeType?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
+
+            writeAudioToPublicMusic(sourceFile, safeName, mime)
+            return appContext.getString(R.string.cloud_save_device_success, safeName)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to save cloud song to device")
+            return appContext.getString(R.string.cloud_save_device_failed)
+        } finally {
+            CloudDownloadProgressBus.clear(sourceUri, reqId)
+            tempFile?.delete()
+        }
+    }
+
+    private fun writeAudioToPublicMusic(sourceFile: File, displayName: String, mimeType: String) {
+        val resolver = appContext.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/PixelPlayer")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Could not create MediaStore audio entry")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    sourceFile.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
+                } ?: throw IOException("Could not open MediaStore output stream")
+                val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "PixelPlayer")
+                .apply { mkdirs() }
+            val target = File(dir, displayName)
+            sourceFile.copyTo(target, overwrite = true)
+            MediaScannerConnection.scanFile(appContext, arrayOf(target.absolutePath), arrayOf(mimeType), null)
+        }
+    }
+
+    private fun sanitizePublicFileName(base: String, ext: String): String {
+        val clean = base.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim()
+            .take(96)
+            .ifBlank { "PixelPlayer_Audio" }
+        return "$clean.$ext"
     }
 
     fun searchMusicBrainz(song: Song) {

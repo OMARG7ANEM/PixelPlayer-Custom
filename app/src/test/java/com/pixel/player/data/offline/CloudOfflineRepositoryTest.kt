@@ -10,6 +10,8 @@ class CloudOfflineRepositoryTest {
     fun `provider detection accepts only supported cloud schemes`() {
         assertThat(CloudOfflineRepository.providerFor("navidrome://track_1")).isEqualTo("navidrome")
         assertThat(CloudOfflineRepository.providerFor("jellyfin://ABC123")).isEqualTo("jellyfin")
+        assertThat(CloudOfflineRepository.providerFor("telegram://-100123456/789")).isEqualTo("telegram")
+        assertThat(CloudOfflineRepository.providerFor("gdrive://1AbCdEfGhIjKlMnOpQr")).isEqualTo("gdrive")
         assertThat(CloudOfflineRepository.providerFor("NAVIDROME://track_1")).isEqualTo("navidrome")
         assertThat(CloudOfflineRepository.providerFor("https://example.com/song.mp3")).isNull()
         assertThat(CloudOfflineRepository.providerFor("file:///music/song.mp3")).isNull()
