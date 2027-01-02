@@ -168,7 +168,11 @@ class TelegramStreamProxy @Inject constructor(
 
                         // 1. Resolve file (instant offline cache hit OR fast DB fileId OR fresh GetMessage).
                         var resolved = repo.resolveFreshTelegramFile(chatId, messageId, forceRefresh = false)
-                        if (resolved == null || !CloudStreamSecurity.validateTelegramFileId(resolved.fileId)) {
+                            ?: run {
+                                call.respond(HttpStatusCode.ServiceUnavailable, "Telegram track not ready")
+                                return@get
+                            }
+                        if (!CloudStreamSecurity.validateTelegramFileId(resolved.fileId)) {
                             call.respond(HttpStatusCode.ServiceUnavailable, "Telegram track not ready")
                             return@get
                         }
@@ -183,7 +187,8 @@ class TelegramStreamProxy @Inject constructor(
                         if (isCachedCompleted) {
                             fileInfo = repo.getFile(activeFileId)
                         } else {
-                            CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, resolved.fileSize)
+                            val initialFileSize = resolved.fileSize
+                            CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, initialFileSize)
                             fileInfo = repo.awaitFirstFileBytes(
                                 fileId = activeFileId,
                                 offset = requestedStart,
@@ -193,7 +198,7 @@ class TelegramStreamProxy @Inject constructor(
                                         mediaUri = mediaUri,
                                         requestId = requestId,
                                         downloadedBytes = dl,
-                                        totalBytes = maxOf(tot, resolved.fileSize)
+                                        totalBytes = maxOf(tot, initialFileSize)
                                     )
                                 }
                             )
@@ -202,7 +207,8 @@ class TelegramStreamProxy @Inject constructor(
                                 if (refreshed != null && CloudStreamSecurity.validateTelegramFileId(refreshed.fileId)) {
                                     resolved = refreshed
                                     activeFileId = refreshed.fileId
-                                    CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, resolved.fileSize)
+                                    val refreshedFileSize = refreshed.fileSize
+                                    CloudDownloadProgressBus.reportConnecting(mediaUri, requestId, refreshedFileSize)
                                     fileInfo = repo.awaitFirstFileBytes(
                                         fileId = activeFileId,
                                         offset = requestedStart,
@@ -212,7 +218,7 @@ class TelegramStreamProxy @Inject constructor(
                                                 mediaUri = mediaUri,
                                                 requestId = requestId,
                                                 downloadedBytes = dl,
-                                                totalBytes = maxOf(tot, resolved.fileSize)
+                                                totalBytes = maxOf(tot, refreshedFileSize)
                                             )
                                         }
                                     )
